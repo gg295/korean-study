@@ -305,7 +305,7 @@ function renderMC(st) {
     const ok = sel === st.answer;
     L.querySelectorAll(".ch").forEach(b => { const c = st.choices[+b.dataset.i]; b.disabled = true;
       if (c === st.answer) b.classList.add("right"); else if (c === sel) b.classList.add("wrong");
-      const tr = st.isFill ? (c === st.answer ? "correct form" : "not the right form here") : st.kochoices ? TR.get(c) : RTR.get(c);
+      const tr = st.isFill ? (c === st.answer ? "✓ " : "✗ ") + (window.GLOSS?.[c] || (c === st.answer ? "correct" : "doesn't fit here")).replace(/^✗ /, "") : st.kochoices ? TR.get(c) : RTR.get(c);
       if (tr) b.insertAdjacentHTML("beforeend", `<small class="tr">${esc(tr)}</small>`); });
     const ansTr = st.isFill ? `${st.full} · ${st.sub}` : st.kochoices ? `${st.answer}${TR.get(st.answer) ? " · " + TR.get(st.answer) : ""}` : `${st.answer}${RTR.get(st.answer) ? " · " + RTR.get(st.answer) : ""}`;
     result(ok, ansTr, st.word, st.say || (st.kochoices ? st.answer : st.ko));
@@ -350,7 +350,7 @@ function renderBuild(st) {
     const got = chosen.map(i => st.tiles[i]).join(" ");
     const ok = norm(got) === norm(st.answer.join(" "));
     L.querySelectorAll(".tk").forEach(b => b.disabled = true);
-    result(ok, st.say, null, st.say);
+    result(ok, `${st.say} · ${st.en}`, null, st.say, got);
   };
 }
 
@@ -384,12 +384,12 @@ function renderType(st) {
     }
   };
   tin.oninput = () => $("#go").disabled = !tin.value.trim();
-  tin.onkeydown = e => { if (e.key === "Enter" && tin.value.trim()) $("#go").click(); };
+  tin.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); if (!e.isComposing && tin.value.trim() && !$("#go").disabled) $("#go").click(); } };
   $("#skip").onclick = () => { R.steps[R.i] = mcKorean(ALLWORDS.find(w => w.ko === st.answer) || { ko: st.answer, en: st.en }, ALLWORDS); renderStep(); };
-  $("#go").onclick = () => { tin.disabled = true; const h = $("#hint"); if (h) h.disabled = true; result(norm(tin.value) === norm(st.answer), `${st.answer} · ${st.en}`, st.hinted ? null : st.word, st.answer); };
+  $("#go").onclick = () => { tin.disabled = true; const h = $("#hint"); if (h) h.disabled = true; result(norm(tin.value) === norm(st.answer), `${st.answer} · ${st.en}`, st.hinted ? null : st.word, st.answer, tin.value.trim()); };
 }
 
-function result(ok, answer, word, say) {
+function result(ok, answer, word, say, yours) {
   R.tries++;
   R.combo = ok ? (R.combo || 0) + 1 : 0;
   if (ok) R.right++;
@@ -400,9 +400,10 @@ function result(ok, answer, word, say) {
   const foot = $("#foot");
   foot.className = "lfoot " + (ok ? "ok" : "bad");
   const [k, e] = pick(ok ? CHEER : SCOLD, 1)[0];
-  foot.querySelector(".in").innerHTML = `<div class="fbrow">${mascot(ok ? "happy" : "upset", "pop")}<div class="fb"><b>${k} <small>${e}</small></b>${ok ? "" : `<span>Answer: ${esc(answer)}</span>`}</div></div><button class="big" id="go">Continue</button>`;
+  foot.querySelector(".in").innerHTML = `<div class="fbrow">${mascot(ok ? "happy" : "upset", "pop")}<div class="fb"><b>${k} <small>${e}</small></b>${yours != null && !ok ? `<span class="yours">You wrote: ${esc(yours)}</span>` : ""}<span>${ok ? "" : "Answer: "}${esc(answer)}</span></div></div><button class="big" id="go">Continue</button>`;
   if (ok && R.combo >= 3) showCombo(foot);
-  $("#go").onclick = next; $("#go").focus();
+  const shownAt = Date.now();
+  $("#go").onclick = () => { if (Date.now() - shownAt > 400) next(); };
 }
 function bodyImg(cls) { return M.body?.length ? `<img class="${cls}" src="${esc(pick(M.body, 1)[0])}" alt="${esc(M.name)}">` : ""; }
 function showCombo(foot) {
