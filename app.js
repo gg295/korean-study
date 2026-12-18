@@ -386,9 +386,40 @@ function renderType(st) {
   tin.oninput = () => $("#go").disabled = !tin.value.trim();
   tin.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); if (!e.isComposing && tin.value.trim() && !$("#go").disabled) $("#go").click(); } };
   $("#skip").onclick = () => { R.steps[R.i] = mcKorean(ALLWORDS.find(w => w.ko === st.answer) || { ko: st.answer, en: st.en }, ALLWORDS); renderStep(); };
-  $("#go").onclick = () => { tin.disabled = true; const h = $("#hint"); if (h) h.disabled = true; result(norm(tin.value) === norm(st.answer), `${st.answer} · ${st.en}`, st.hinted ? null : st.word, st.answer, tin.value.trim()); };
+  let second = false;
+  $("#go").onclick = () => {
+    const ok = norm(tin.value) === norm(st.answer);
+    if (!ok && !second) {
+      const d = nearDiff(tin.value, st.answer);
+      if (d) {
+        second = true;
+        $("#hintbox").insertAdjacentHTML("afterbegin", `<div class="near"><b>Almost! Try once more.</b><div class="diff">${d}</div></div>`);
+        beep(false); tin.focus();
+        return;
+      }
+    }
+    tin.disabled = true; const h = $("#hint"); if (h) h.disabled = true; result(norm(tin.value) === norm(st.answer), `${st.answer} · ${st.en}`, st.hinted ? null : st.word, st.answer, tin.value.trim()); };
 }
 
+// syllable-level alignment: green for right syllables, amber for wrong, missing or extra ones.
+// Returns HTML when the typed answer is at most 2 syllables off (and at least one is right), else null.
+function nearDiff(typed, answer) {
+  const a = [...typed.replace(/\s/g, "")], b = [...answer.replace(/\s/g, "")];
+  const D = Array.from({ length: a.length + 1 }, (_, i) => Array.from({ length: b.length + 1 }, (_, j) => i ? (j ? 0 : i) : j));
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+    D[i][j] = Math.min(D[i - 1][j] + 1, D[i][j - 1] + 1, D[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  const dist = D[a.length][b.length];
+  if (!dist || dist > 2 || b.length < 2) return null;
+  const out = []; let i = a.length, j = b.length, same = 0;
+  while (i || j) {
+    if (i && j && D[i][j] === D[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)) {
+      const m = a[i - 1] === b[j - 1]; same += m;
+      out.unshift(`<span class="${m ? "g" : "a"}">${esc(a[i - 1])}</span>`); i--; j--;
+    } else if (i && D[i][j] === D[i - 1][j] + 1) { out.unshift(`<span class="a x">${esc(a[i - 1])}</span>`); i--; }
+    else { out.unshift('<span class="a">_</span>'); j--; }
+  }
+  return same ? out.join("") : null;
+}
 function result(ok, answer, word, say, yours) {
   R.tries++;
   R.combo = ok ? (R.combo || 0) + 1 : 0;

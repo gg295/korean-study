@@ -222,3 +222,9 @@ textarea{width:100%;min-height:90px;font-size:14px;border-radius:12px;border:2px
 @media (prefers-reduced-motion:reduce){.combo,.dbody{animation:none}}
 .fb span{display:block}
 .fb .yours{text-decoration:line-through;opacity:.8}
+.near{margin:12px 0;padding:12px;border-radius:14px;background:light-dark(#fff4d6,#3a2e0c);text-align:center}
+.near b{color:light-dark(#8a5a00,#f5c451)}
+.diff{font-size:28px;letter-spacing:.06em;margin-top:6px}
+.diff .g{color:var(--ok);font-weight:800}
+.diff .a{color:#e69500;font-weight:800;text-decoration:underline}
+.diff .x{text-decoration:line-through}
