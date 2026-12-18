@@ -1,0 +1,479 @@
+{
+// ---------- storage ----------
+const KEY = "kstudy.v1";
+const DEF = { xp: 0, streak: 0, lastDay: "", days: {}, done: {}, words: {},
+  settings: { sound: true, auto: true, rate: 0.9, goal: 30 } };
+let S;
+try { S = Object.assign(structuredClone(DEF), JSON.parse(localStorage.getItem(KEY) || "{}")); }
+catch { S = structuredClone(DEF); }
+S.settings = Object.assign({}, DEF.settings, S.settings);
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} };
+
+const today = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const yesterday = () => { const d = new Date(); d.setDate(d.getDate() - 1); return today(d); };
+if (S.lastDay && S.lastDay !== today() && S.lastDay !== yesterday()) { S.streak = 0; save(); }
+
+// ---------- helpers ----------
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const shuffle = a => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const pick = (a, n) => shuffle(a).slice(0, n);
+const norm = s => s.replace(/[\s.,!?~·]/g, "").toLowerCase();
+const SPK = '<svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>';
+const TURTLE = '<svg viewBox="0 0 24 24"><path d="M12 6c-4 0-7 3-7.5 6H3v2h2l-1 3h2l1-2h10l1 2h2l-1-3h2v-2h-1.5C19 9 16 6 12 6zm8-1a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></svg>';
+const ICON = {
+  vocab: '<svg viewBox="0 0 24 24"><path d="M4 4h7a3 3 0 0 1 3 3v13a2 2 0 0 0-2-2H4zM20 4h-3a3 3 0 0 0-3 3v13a2 2 0 0 1 2-2h4z"/></svg>',
+  grammar: '<svg viewBox="0 0 24 24"><path d="M14 2 4 14h7l-1 8 10-12h-7z"/></svg>',
+  dialog: '<svg viewBox="0 0 24 24"><path d="M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 4V5a2 2 0 0 1 0-2z"/></svg>',
+  star: '<svg viewBox="0 0 24 24"><path d="m12 2 3 7 7 .6-5.3 4.6L18.4 21 12 17.3 5.6 21l1.7-6.8L2 9.6 9 9z"/></svg>'
+};
+const CLOSE = '<svg viewBox="0 0 24 24"><path d="M6.4 5 5 6.4 10.6 12 5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6L19 6.4 17.6 5 12 10.6z"/></svg>';
+
+// ---------- course index ----------
+const LESSONS = [], ALLWORDS = [];
+for (const u of COURSE) for (const l of u.lessons) {
+  l.unit = u; LESSONS.push(l);
+  if (l.words) l.w = l.words.map(s => { const [ko, en] = s.split("|"); const w = { ko, en, lesson: l }; ALLWORDS.push(w); return w; });
+}
+const sentencesOf = l => l.sentences || [];
+
+// ---------- audio ----------
+let voice = null;
+const loadVoice = () => { const vs = speechSynthesis?.getVoices?.() || []; voice = vs.find(v => /ko[-_]KR/i.test(v.lang)) || vs.find(v => /^ko/i.test(v.lang)) || null; };
+if ("speechSynthesis" in window) { loadVoice(); speechSynthesis.onvoiceschanged = loadVoice; }
+const canSpeak = () => "speechSynthesis" in window;
+function speak(text, slow) {
+  if (!canSpeak()) return;
+  try {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = "ko-KR"; if (voice) u.voice = voice;
+    u.rate = slow ? 0.6 : S.settings.rate;
+    speechSynthesis.speak(u);
+  } catch {}
+}
+let actx;
+function beep(ok) {
+  if (!S.settings.sound) return;
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    const notes = ok ? [660, 880] : [300, 220];
+    notes.forEach((f, i) => {
+      const o = actx.createOscillator(), g = actx.createGain();
+      o.frequency.value = f; o.type = ok ? "sine" : "square";
+      g.gain.setValueAtTime(0.0001, actx.currentTime + i * 0.12);
+      g.gain.exponentialRampToValueAtTime(ok ? 0.2 : 0.06, actx.currentTime + i * 0.12 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime + i * 0.12 + 0.15);
+      o.connect(g).connect(actx.destination); o.start(actx.currentTime + i * 0.12); o.stop(actx.currentTime + i * 0.12 + 0.16);
+    });
+  } catch {}
+}
+
+// ---------- word memory (simple spaced repetition) ----------
+const GAP = [0, 1, 2, 4, 7, 14]; // days
+const wst = ko => S.words[ko] || (S.words[ko] = { s: 0, due: 0 });
+function markWord(ko, ok) {
+  const w = wst(ko);
+  w.s = ok ? Math.min(5, w.s + 1) : Math.max(0, w.s - 2);
+  w.due = Date.now() + GAP[w.s] * 864e5;
+}
+
+
+// ---------- mascot ----------
+const MKEY = "kstudy.mascot";
+let M;
+try { M = JSON.parse(localStorage.getItem(MKEY) || "null"); } catch { M = null; }
+M = Object.assign({ name: "산타", happy: [], neutral: [], upset: [] }, M || {});
+const saveM = () => { try { localStorage.setItem(MKEY, JSON.stringify(M)); return true; } catch { return false; } };
+const hasPhotos = () => M.happy.length + M.neutral.length + M.upset.length > 0;
+function face(mood) {
+  const mouth = { happy: "M38 62q12 12 24 0", neutral: "M40 64h20", upset: "M38 68q12-10 24 0" }[mood];
+  const brow = mood === "upset" ? '<path d="M33 40l12 4M67 40l-12 4" stroke="#3a1d10" stroke-width="3" stroke-linecap="round"/>' : "";
+  return `<svg viewBox="0 0 100 100" class="face"><circle cx="50" cy="56" r="34" fill="#ffd9b8"/><path d="M14 36Q50-6 86 36z" fill="#cd2e3a"/><rect x="12" y="32" width="76" height="10" rx="5" fill="#fff"/><circle cx="88" cy="22" r="7" fill="#fff"/>${brow}<circle cx="39" cy="52" r="4" fill="#3a1d10"/><circle cx="61" cy="52" r="4" fill="#3a1d10"/><circle cx="31" cy="62" r="5" fill="#ff9aa2" opacity=".6"/><circle cx="69" cy="62" r="5" fill="#ff9aa2" opacity=".6"/><path d="${mouth}" stroke="#3a1d10" stroke-width="3.5" fill="none" stroke-linecap="round"/></svg>`;
+}
+function mascot(mood = "neutral", cls = "") {
+  const list = M[mood].length ? M[mood] : mood === "upset" ? M.neutral.concat(M.happy) : mood === "neutral" ? M.happy.concat(M.upset) : M.neutral.concat(M.upset);
+  const img = list.length ? `<img src="${esc(pick(list, 1)[0])}" alt="${esc(M.name)}">` : face(mood);
+  const st = mood === "happy" ? pick(["✨", "💖", "🎉", "⭐", "🥰", "💯", "🌟"], 3) : mood === "upset" ? pick(["💢", "😤", "💧", "❗", "😠"], 3) : [];
+  return `<div class="av ${mood} ${cls}">${img}${st.map((x, i) => `<span class="stk s${i}" aria-hidden="true">${x}</span>`).join("")}</div>`;
+}
+const qHead = (text, mood = "neutral") => `<div class="mrow">${mascot(mood)}<div class="bubble"><small>${esc(M.name)}</small>${esc(text)}</div></div>`;
+const CHEER = [["잘했어요!", "Well done!"], ["최고예요!", "You're the best!"], ["대박!", "Amazing!"], ["완벽해요!", "Perfect!"], ["맞아요!", "That's right!"], ["화이팅!", "Keep going!"]];
+const SCOLD = [["아이고…", "Oh no…"], ["다시 해 봐요!", "Try again!"], ["집중하세요!", "Focus!"], ["틀렸어요!", "That's wrong!"], ["에이~", "Come on~"]];
+async function toSquare(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    const c = document.createElement("canvas"); c.width = c.height = 300;
+    const s = Math.min(img.width, img.height), sx = (img.width - s) / 2, sy = Math.max(0, (img.height - s) / 4);
+    c.getContext("2d").drawImage(img, sx, sy, s, s, 0, 0, 300, 300);
+    return c.toDataURL("image/jpeg", 0.82);
+  } finally { URL.revokeObjectURL(url); }
+}
+
+// ---------- step builders ----------
+function mcMeaning(w, pool) {
+  return { t: "mc", q: "What does this mean?", ko: w.ko, choices: shuffle([w.en, ...pick(pool.filter(x => x.en !== w.en).map(x => x.en), 3)]), answer: w.en, word: w.ko };
+}
+function mcKorean(w, pool) {
+  return { t: "mc", q: "Which one means this?", en: w.en, kochoices: true, choices: shuffle([w.ko, ...pick(pool.filter(x => x.ko !== w.ko).map(x => x.ko), 3)]), answer: w.ko, word: w.ko };
+}
+function mcListen(w, pool) {
+  if (!canSpeak()) return mcMeaning(w, pool);
+  return { t: "mc", q: "What do you hear?", listen: w.ko, kochoices: true, choices: shuffle([w.ko, ...pick(pool.filter(x => x.ko !== w.ko).map(x => x.ko), 3)]), answer: w.ko, word: w.ko };
+}
+const typeStep = w => ({ t: "type", q: "Write this in Korean", en: w.en, answer: w.ko, word: w.ko });
+const matchStep = ws => ({ t: "match", q: "Tap the matching pairs", pairs: ws.map(w => [w.ko, w.en]) });
+
+function sentSteps(s, pool, kind) {
+  const all = pool.length > 3 ? pool : sentencesOf({ sentences: pool });
+  if (kind === "fill") {
+    const shown = s.ko.replace(s.blank, "____");
+    return { t: "mc", q: "Fill in the blank", fill: shown, sub: s.en, kochoices: true, choices: shuffle([s.blank, ...s.opts]), answer: s.blank, say: s.ko };
+  }
+  if (kind === "meaning") {
+    return { t: "mc", q: "What does this mean?", ko: s.ko, choices: shuffle([s.en, ...pick(all.filter(x => x.en !== s.en).map(x => x.en), 2)]), answer: s.en };
+  }
+  // build
+  const toks = s.ko.replace(/[.?!,]/g, "").split(" ");
+  const extra = pick(all.filter(x => x !== s).flatMap(x => x.ko.replace(/[.?!,]/g, "").split(" ")).filter(t => !toks.includes(t)), Math.min(3, Math.max(1, 6 - toks.length)));
+  return { t: "build", q: "Write this in Korean", en: s.en, answer: toks, tiles: shuffle([...toks, ...extra]), say: s.ko };
+}
+
+function buildLesson(l) {
+  const first = !S.done[l.id];
+  const steps = [];
+  if (l.type === "vocab") {
+    const pool = l.w.length >= 6 ? l.w : ALLWORDS;
+    if (first) {
+      for (let i = 0; i < l.w.length; i += 5) {
+        const g = l.w.slice(i, i + 5);
+        g.forEach(w => steps.push({ t: "teach", w }));
+        if (g.length >= 3) steps.push(matchStep(g));
+        g.forEach((w, k) => steps.push([mcMeaning, mcKorean, mcListen][k % 3](w, pool)));
+      }
+      pick(l.w, 2).forEach(w => steps.push(typeStep(w)));
+    } else {
+      const ws = shuffle(l.w);
+      steps.push(matchStep(ws.slice(0, 5)));
+      ws.slice(0, 10).forEach((w, k) => steps.push([mcMeaning, mcKorean, mcListen, mcMeaning, typeStep][k % 5](w, pool)));
+      return [steps[0], ...shuffle(steps.slice(1))];
+    }
+  } else if (l.type === "grammar") {
+    if (first || Math.random() < 0.5) steps.push({ t: "tips", title: l.title, tips: l.tips });
+    const ss = shuffle(l.sentences);
+    ss.forEach((s, i) => steps.push(sentSteps(s, l.sentences, first ? ["fill", "fill", "build", "meaning"][i % 4] : ["fill", "build", "build", "meaning"][i % 4])));
+  } else if (l.type === "dialog") {
+    const lines = l.lines.map(([who, ko, en]) => ({ who, ko, en }));
+    steps.push({ t: "dialog", lines });
+    const sent = lines.map(x => ({ ko: x.ko, en: x.en }));
+    const others = LESSONS.filter(x => x.type === "dialog").flatMap(x => x.lines.map(y => y[1]));
+    const qs = [];
+    for (let i = 1; i < lines.length; i++) {
+      qs.push({ t: "mc", q: "Choose the best reply", ctx: lines[i - 1], kochoices: true,
+        choices: shuffle([lines[i].ko, ...pick(others.filter(o => o !== lines[i].ko && o !== lines[i - 1].ko), 2)]), answer: lines[i].ko, say: lines[i].ko });
+    }
+    steps.push(...qs);
+    pick(sent.filter(s => s.ko.split(" ").length <= 7), 3).forEach(s => steps.push(sentSteps(s, sent, "build")));
+    pick(sent, 2).forEach(s => steps.push(sentSteps(s, sent, "meaning")));
+  }
+  return steps;
+}
+
+function buildPractice() {
+  const seen = ALLWORDS.filter(w => S.words[w.ko]);
+  const base = seen.length >= 8 ? seen : ALLWORDS.filter(w => w.lesson.unit.id === "u7");
+  const now = Date.now();
+  const ws = [...base].sort((a, b) => {
+    const A = wst(a.ko), B = wst(b.ko);
+    return (A.due > now) - (B.due > now) || A.s - B.s || Math.random() - 0.5;
+  }).slice(0, 12);
+  const steps = [matchStep(pick(ws, 5))];
+  ws.forEach((w, k) => steps.push([mcListen, mcKorean, typeStep, mcMeaning][k % 4](w, ALLWORDS)));
+  const sents = LESSONS.filter(l => l.type === "grammar" && S.done[l.id]).flatMap(l => l.sentences);
+  pick(sents, 3).forEach(s => steps.push(sentSteps(s, sents, "build")));
+  return [steps[0], ...shuffle(steps.slice(1))];
+}
+
+// ---------- lesson runner ----------
+let R = null; // running lesson
+const L = $("#lesson");
+
+function startLesson(l, practice) {
+  const steps = practice ? buildPractice() : buildLesson(l);
+  R = { l, practice, steps, i: 0, total: steps.length, right: 0, tries: 0, retried: new Set() };
+  L.hidden = false; document.body.style.overflow = "hidden";
+  history.pushState({ lesson: 1 }, "");
+  renderStep();
+}
+function quitLesson(fromPop) {
+  try { window.speechSynthesis?.cancel(); } catch {}
+  R = null; L.hidden = true; L.innerHTML = ""; document.body.style.overflow = "";
+  if (!fromPop && history.state?.lesson) history.back();
+  render();
+}
+addEventListener("popstate", () => { if (R) quitLesson(true); });
+
+function shell(body, foot) {
+  const pct = Math.round(100 * R.i / R.steps.length);
+  L.innerHTML = `<div class="lhead"><button class="x" id="quit" aria-label="Quit lesson">${CLOSE}</button><div class="prog"><i style="width:${pct}%"></i></div></div>
+  <div class="lbody">${body}</div><div class="lfoot" id="foot"><div class="in">${foot}</div></div>`;
+  $("#quit").onclick = () => quitLesson();
+  L.querySelectorAll("[data-say]").forEach(b => b.onclick = () => speak(b.dataset.say, b.classList.contains("slow")));
+}
+const spkBtn = (t, cls = "") => `<button class="spk ${cls}" data-say="${esc(t)}" aria-label="Play audio">${cls.includes("slow") ? TURTLE : SPK}</button>`;
+
+function renderStep() {
+  if (R.i >= R.steps.length) return finish();
+  const st = R.steps[R.i];
+  const cont = '<button class="big" id="go">Continue</button>';
+  if (st.t === "teach") {
+    shell(`<div class="teach">${mascot("happy", "mid")}<span class="tag">New word</span><div class="ko">${esc(st.w.ko)}</div><div class="en">${esc(st.w.en)}</div>
+      <div class="row" style="justify-content:center;margin-top:22px;gap:14px">${spkBtn(st.w.ko)}${spkBtn(st.w.ko, "slow")}</div></div>`, cont);
+    wst(st.w.ko); save();
+    if (S.settings.auto) speak(st.w.ko);
+    $("#go").onclick = next;
+  } else if (st.t === "tips") {
+    shell(`${qHead(st.title + ": read these tips")}<div class="tips">${st.tips.map(([h, p]) => `<h3>${esc(h)}</h3><p>${esc(p)}</p>`).join("")}</div>`, cont);
+    $("#go").onclick = next;
+  } else if (st.t === "dialog") {
+    shell(`${qHead("Read the conversation first. Tap a line to hear it.")}<div class="dlg">${st.lines.map(x => `<div class="bub">${spkBtn(x.ko)}<div><div class="who">${esc(x.who)}</div><div class="ko">${esc(x.ko)}</div><div class="en">${esc(x.en)}</div></div></div>`).join("")}</div>`, cont);
+    $("#go").onclick = next;
+  } else if (st.t === "mc") renderMC(st);
+  else if (st.t === "match") renderMatch(st);
+  else if (st.t === "build") renderBuild(st);
+  else if (st.t === "type") renderType(st);
+}
+const checkFoot = '<button class="big" id="go" disabled>Check</button>';
+
+function renderMC(st) {
+  let top = "";
+  if (st.listen) top = `<div style="display:flex;justify-content:center;gap:14px;align-items:center">${spkBtn(st.listen, "huge")}${spkBtn(st.listen, "slow")}</div>`;
+  else if (st.ko) top = `<div class="prompt">${spkBtn(st.ko)}<div class="ko">${esc(st.ko)}</div></div>`;
+  else if (st.en) top = `<div class="prompt"><div class="en">${esc(st.en)}</div></div>`;
+  else if (st.fill) top = `<div class="prompt"><div><div class="ko">${esc(st.fill).replace("____", '<span class="blank">&nbsp;</span>')}</div><div class="note">${esc(st.sub)}</div></div></div>`;
+  else if (st.ctx) top = `<div class="prompt">${spkBtn(st.ctx.ko)}<div><div class="note">${esc(st.ctx.who)}</div><div class="ko" style="font-size:22px">${esc(st.ctx.ko)}</div><div class="note">${esc(st.ctx.en)}</div></div></div>`;
+  shell(`${qHead(st.q)}${top}<div class="choices">${st.choices.map((c, i) => `<button class="ch ${st.kochoices ? "ko" : ""}" data-i="${i}">${esc(c)}</button>`).join("")}</div>`, checkFoot);
+  const say = st.listen || st.ko || st.ctx?.ko;
+  if (S.settings.auto && say) setTimeout(() => speak(say), 250);
+  let sel = null;
+  L.querySelectorAll(".ch").forEach(b => b.onclick = () => {
+    L.querySelectorAll(".ch").forEach(x => x.classList.remove("sel"));
+    b.classList.add("sel"); sel = st.choices[+b.dataset.i]; $("#go").disabled = false;
+    if (st.kochoices && !st.ctx) speak(sel);
+  });
+  $("#go").onclick = () => {
+    const ok = sel === st.answer;
+    L.querySelectorAll(".ch").forEach(b => { const c = st.choices[+b.dataset.i]; b.disabled = true;
+      if (c === st.answer) b.classList.add("right"); else if (c === sel) b.classList.add("wrong"); });
+    result(ok, st.answer, st.word, st.say || (st.kochoices ? st.answer : st.ko));
+  };
+}
+
+function renderMatch(st) {
+  const left = shuffle(st.pairs.map(p => p[0])), right = shuffle(st.pairs.map(p => p[1]));
+  shell(`${qHead(st.q)}<div class="match">${left.map((k, i) => `<button class="ch ko" data-k="${esc(k)}" style="grid-column:1;grid-row:${i + 1}">${esc(k)}</button>`).join("")}
+    ${right.map((e, i) => `<button class="ch" data-e="${esc(e)}" style="grid-column:2;grid-row:${i + 1}">${esc(e)}</button>`).join("")}</div>`, '<button class="big" id="go" disabled>Continue</button>');
+  const map = Object.fromEntries(st.pairs);
+  let a = null, b = null, left_ = st.pairs.length, miss = false;
+  const tryPair = () => {
+    if (!a || !b) return;
+    const k = a.dataset.k, e = b.dataset.e;
+    if (map[k] === e) {
+      [a, b].forEach(x => { x.classList.remove("sel"); x.classList.add("right"); x.disabled = true; });
+      markWord(k, true); beep(true); left_--;
+      if (!left_) { R.right++; R.tries++; save(); $("#go").disabled = false; $("#go").textContent = "Continue"; $("#go").onclick = next; }
+    } else {
+      miss = true; beep(false); const aa = a, bb = b;
+      [aa, bb].forEach(x => x.classList.add("wrong")); setTimeout(() => [aa, bb].forEach(x => x.classList.remove("wrong", "sel")), 500);
+    }
+    a = b = null;
+  };
+  L.querySelectorAll(".ch[data-k]").forEach(x => x.onclick = () => { L.querySelectorAll(".ch[data-k]").forEach(y => y.classList.remove("sel")); x.classList.add("sel"); a = x; speak(x.dataset.k); tryPair(); });
+  L.querySelectorAll(".ch[data-e]").forEach(x => x.onclick = () => { L.querySelectorAll(".ch[data-e]").forEach(y => y.classList.remove("sel")); x.classList.add("sel"); b = x; tryPair(); });
+}
+
+function renderBuild(st) {
+  shell(`${qHead(st.q)}<div class="prompt"><div class="en">${esc(st.en)}</div></div>
+    <div class="answer" id="ans"></div><div class="bank">${st.tiles.map((t, i) => `<button class="tk" data-i="${i}">${esc(t)}</button>`).join("")}</div>`, checkFoot);
+  const chosen = [];
+  const ans = $("#ans");
+  const draw = () => {
+    ans.innerHTML = chosen.map((i, n) => `<button class="tk" data-n="${n}">${esc(st.tiles[i])}</button>`).join("");
+    ans.querySelectorAll(".tk").forEach(b => b.onclick = () => { const i = chosen.splice(+b.dataset.n, 1)[0]; L.querySelector(`.bank .tk[data-i="${i}"]`).classList.remove("used"); draw(); });
+    $("#go").disabled = !chosen.length;
+  };
+  L.querySelectorAll(".bank .tk").forEach(b => b.onclick = () => { if (b.classList.contains("used")) return; b.classList.add("used"); chosen.push(+b.dataset.i); speak(st.tiles[+b.dataset.i]); draw(); });
+  $("#go").onclick = () => {
+    const got = chosen.map(i => st.tiles[i]).join(" ");
+    const ok = norm(got) === norm(st.answer.join(" "));
+    L.querySelectorAll(".tk").forEach(b => b.disabled = true);
+    result(ok, st.say, null, st.say);
+  };
+}
+
+function renderType(st) {
+  shell(`${qHead(st.q)}<div class="prompt"><div class="en">${esc(st.en)}</div></div>
+    <input class="typein" id="tin" lang="ko" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="한국어로 쓰세요">
+    <button class="skip" id="skip">Can't type Korean right now</button>`, checkFoot);
+  const tin = $("#tin");
+  tin.oninput = () => $("#go").disabled = !tin.value.trim();
+  tin.onkeydown = e => { if (e.key === "Enter" && tin.value.trim()) $("#go").click(); };
+  $("#skip").onclick = () => { R.steps[R.i] = mcKorean(ALLWORDS.find(w => w.ko === st.answer) || { ko: st.answer, en: st.en }, ALLWORDS); renderStep(); };
+  $("#go").onclick = () => { tin.disabled = true; result(norm(tin.value) === norm(st.answer), st.answer, st.word, st.answer); };
+}
+
+function result(ok, answer, word, say) {
+  R.tries++;
+  if (ok) R.right++;
+  else if (!R.retried.has(R.i)) { R.retried.add(R.steps.length); R.steps.push(R.steps[R.i]); }
+  if (word) markWord(word, ok);
+  save(); beep(ok);
+  if (say) setTimeout(() => speak(say), 200);
+  const foot = $("#foot");
+  foot.className = "lfoot " + (ok ? "ok" : "bad");
+  const [k, e] = pick(ok ? CHEER : SCOLD, 1)[0];
+  foot.querySelector(".in").innerHTML = `<div class="fbrow">${mascot(ok ? "happy" : "upset", "pop")}<div class="fb"><b>${k} <small>${e}</small></b>${ok ? "" : `<span>Answer: ${esc(answer)}</span>`}</div></div><button class="big" id="go">Continue</button>`;
+  $("#go").onclick = next; $("#go").focus();
+}
+function next() { R.i++; renderStep(); }
+
+function finish() {
+  const acc = R.tries ? Math.round(100 * R.right / R.tries) : 100;
+  const gain = 10 + (acc === 100 ? 5 : 0) + (R.practice ? 0 : 0);
+  const d = today();
+  S.xp += gain; S.days[d] = (S.days[d] || 0) + gain;
+  if (S.lastDay !== d) { S.streak = S.lastDay === yesterday() ? S.streak + 1 : 1; S.lastDay = d; }
+  if (!R.practice) S.done[R.l.id] = (S.done[R.l.id] || 0) + 1;
+  save(); beep(true);
+  const good = acc >= 60;
+  L.innerHTML = `<div class="lbody"><div class="done">${mascot(good ? "happy" : "upset", "huge pop")}<h1>${acc === 100 ? "완벽해요! Perfect!" : good ? "Lesson complete!" : "다음엔 더 잘해요!"}</h1>
+    <p class="note">${R.practice ? "Practice session" : esc(R.l.title)}</p>
+    <div class="cards"><div class="tile"><b>+${gain}</b><small>XP</small></div><div class="tile"><b>${acc}%</b><small>accuracy</small></div>
+    <div class="tile"><b>${S.streak}</b><small>day streak</small></div><div class="tile"><b>${S.days[d]}/${S.settings.goal}</b><small>today's goal</small></div></div>
+    </div></div><div class="lfoot"><div class="in"><button class="big" id="go">Continue</button></div></div>`;
+  $("#go").onclick = () => quitLesson();
+}
+
+// ---------- screens ----------
+let tab = "learn";
+function header() {
+  $("#streak b").textContent = S.streak;
+  $("#xp b").textContent = S.days[today()] || 0;
+}
+function render() {
+  header();
+  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
+  const v = $("#view");
+  if (tab === "learn") v.innerHTML = learnView();
+  if (tab === "practice") v.innerHTML = practiceView();
+  if (tab === "words") v.innerHTML = wordsView();
+  if (tab === "settings") v.innerHTML = settingsView();
+  bind();
+}
+function learnView() {
+  const t = S.days[today()] || 0, g = S.settings.goal;
+  const nextL = LESSONS.find(l => !S.done[l.id] && l.unit.id === "u7") || LESSONS.find(l => !S.done[l.id]);
+  const greet = t >= g ? ["오늘 목표 달성! 대박!", "Daily goal done!", "happy"] : t ? ["조금만 더! 화이팅!", "A little more, you can do it!", "happy"] : ["오늘도 공부해요!", "Let's study today!", "neutral"];
+  let html = `<div class="mrow home">${mascot(greet[2])}<div class="bubble"><small>${esc(M.name)}</small>${greet[0]}<br><span class="note">${greet[1]}</span></div></div><div class="goal"><b>Daily goal</b><div class="bar"><i style="width:${Math.min(100, 100 * t / g)}%"></i></div><small>${t} / ${g} XP</small></div>`;
+  html += COURSE.map(u => `<section class="unit" id="${u.id}"><h2>${esc(u.title)}<span>${esc(u.ko)} · ${esc(u.desc)}</span></h2><div class="path">
+    ${u.lessons.map((l, i) => { const n = S.done[l.id] || 0;
+      return `<button class="node p${i % 8} ${n ? "done" : ""} ${l === nextL ? "next" : ""}" data-l="${l.id}"><span class="dot">${ICON[l.type]}${n ? `<span class="lvl">${n}</span>` : ""}</span><span class="lbl">${esc(l.title)}</span></button>`; }).join("")}
+    </div></section>`).join("");
+  return html;
+}
+function practiceView() {
+  const seen = ALLWORDS.filter(w => S.words[w.ko]);
+  const due = seen.filter(w => wst(w.ko).due <= Date.now()).length;
+  const strong = seen.filter(w => wst(w.ko).s >= 4).length;
+  return `<div class="page"><h1>Practice</h1><p class="lead">A mixed review of the words you've met, weakest and due words first.</p>
+    <div class="cards" style="grid-template-columns:1fr 1fr 1fr"><div class="tile"><b>${seen.length}</b><small>words seen</small></div><div class="tile"><b>${due}</b><small>due now</small></div><div class="tile"><b>${strong}</b><small>strong</small></div></div>
+    <button class="big" id="prac">Start practice</button>
+    <p class="note" style="margin-top:16px">${seen.length < 8 ? "You haven't seen many words yet, so practice will use Unit 7 words." : "Each correct answer pushes a word further out; mistakes bring it back sooner."}</p></div>`;
+}
+function wordsView() {
+  return `<div class="page"><h1>Words</h1><p class="lead">${ALLWORDS.length} words. Tap a word to hear it.</p>
+    <input class="search" id="q" type="search" placeholder="Search Korean or English"><div class="wl" id="wl">${wordList("")}</div></div>`;
+}
+function wordList(q) {
+  q = q.trim().toLowerCase();
+  return COURSE.map(u => {
+    const ws = ALLWORDS.filter(w => w.lesson.unit === u && (!q || w.ko.includes(q) || w.en.toLowerCase().includes(q)));
+    if (!ws.length) return "";
+    return `<h3>${esc(u.title)}</h3>` + ws.map(w => { const s = S.words[w.ko]?.s || 0;
+      return `<button class="w" data-say="${esc(w.ko)}"><span class="k">${esc(w.ko)}</span><span class="e">${esc(w.en)}</span><span class="str">${[1, 2, 3, 4, 5].map(i => `<i class="${s >= i ? "on" : ""}"></i>`).join("")}</span></button>`; }).join("");
+  }).join("") || '<p class="note">No matches.</p>';
+}
+function settingsView() {
+  const st = S.settings;
+  return `<div class="page"><h1>Settings</h1>
+    <div class="set"><label for="s-sound">Sound effects</label><input type="checkbox" class="switch" id="s-sound" ${st.sound ? "checked" : ""}></div>
+    <div class="set"><label for="s-auto">Play Korean audio automatically</label><input type="checkbox" class="switch" id="s-auto" ${st.auto ? "checked" : ""}></div>
+    <div class="set"><label for="s-goal">Daily goal</label><select id="s-goal">${[10, 20, 30, 50].map(g => `<option value="${g}" ${g == st.goal ? "selected" : ""}>${g} XP</option>`).join("")}</select></div>
+    <div class="set"><label for="s-rate">Speech speed<small>${st.rate}×</small></label><input type="range" id="s-rate" min="0.5" max="1.2" step="0.1" value="${st.rate}"></div>
+    <div class="set"><label>Korean voice<small>${voice ? esc(voice.name) : canSpeak() ? "No Korean voice found yet" : "Speech isn't supported in this browser"}</small></label><button class="spk" data-say="안녕하세요. 저는 곤잘로예요." aria-label="Test voice">${SPK}</button></div>
+    <p class="note">For audio offline on Android: Settings › System › Languages › Text-to-speech › Google › Install voice data › Korean.</p>
+    <h3>Mascot</h3>
+    <div class="mrow">${mascot("happy")}<div class="bubble"><small>${esc(M.name)}</small>안녕하세요!</div></div>
+    <div class="set"><label for="m-name">Mascot name</label><input id="m-name" class="search" style="margin:0;max-width:50%" value="${esc(M.name)}"></div>
+    <p class="note">Import a mascot pack (.json), or add your own photos for each mood. Photos stay on this phone only.</p>
+    <label class="big ghost filebtn">Import mascot pack<input type="file" id="m-pack" accept=".json,application/json,text/plain,*/*" hidden></label>
+    ${["happy", "neutral", "upset"].map(md => `<div class="mood"><div class="set" style="border:0;padding-bottom:6px"><span>${{ happy: "Happy (right answers)", neutral: "Neutral (asking questions)", upset: "Upset (wrong answers)" }[md]}</span>
+      <label class="addph">Add photos<input type="file" accept="image/*" multiple hidden data-mood="${md}"></label></div>
+      <div class="thumbs">${M[md].map((src, i) => `<button class="th" data-mood="${md}" data-i="${i}" aria-label="Remove photo"><img src="${esc(src)}" alt=""></button>`).join("") || '<span class="note">No photos: using the drawn mascot.</span>'}</div></div>`).join("")}
+    <p class="note">Tap a photo to remove it.</p>
+    ${hasPhotos() ? '<button class="big ghost" id="m-clear">Remove all mascot photos</button>' : ""}
+    <p class="note" id="mmsg"></p>
+    <h3>Backup</h3>
+    <p class="note">Progress is saved on this device only. Copy it to move it to another device, or paste a backup to restore it.</p>
+    <textarea id="bk" placeholder="Paste a backup here"></textarea>
+    <div class="row" style="margin-top:10px"><button class="big ghost" id="copy">Copy backup</button><button class="big ghost" id="restore">Restore</button></div>
+    <p class="note" id="bkmsg"></p>
+    <h3>Reset</h3>
+    <button class="big red" id="reset">Reset all progress</button>
+    <p class="note" id="rsmsg"></p></div>`;
+}
+function bind() {
+  document.querySelectorAll("[data-l]").forEach(b => b.onclick = () => startLesson(LESSONS.find(l => l.id === b.dataset.l)));
+  document.querySelectorAll("#view [data-say]").forEach(b => b.onclick = () => speak(b.dataset.say));
+  const p = $("#prac"); if (p) p.onclick = () => startLesson(null, true);
+  const q = $("#q"); if (q) q.oninput = () => { $("#wl").innerHTML = wordList(q.value); document.querySelectorAll("#wl [data-say]").forEach(b => b.onclick = () => speak(b.dataset.say)); };
+  if (tab === "settings") {
+    const set = (k, v) => { S.settings[k] = v; save(); };
+    $("#s-sound").onchange = e => set("sound", e.target.checked);
+    $("#s-auto").onchange = e => set("auto", e.target.checked);
+    $("#s-goal").onchange = e => { set("goal", +e.target.value); header(); };
+    $("#s-rate").onchange = e => { set("rate", +e.target.value); render(); };
+    $("#copy").onclick = async () => { const t = JSON.stringify(S); $("#bk").value = t; try { await navigator.clipboard.writeText(t); $("#bkmsg").textContent = "Copied to clipboard."; } catch { $("#bkmsg").textContent = "Select the text above and copy it."; } };
+    $("#restore").onclick = () => { try { const d = JSON.parse($("#bk").value); if (!d || typeof d !== "object" || !("words" in d)) throw 0; S = Object.assign(structuredClone(DEF), d); save(); render(); $("#bkmsg").textContent = "Restored."; } catch { $("#bkmsg").textContent = "That doesn't look like a backup."; } };
+    $("#m-name").onchange = e => { M.name = e.target.value.trim() || "산타"; saveM(); };
+    $("#m-pack").onchange = async e => {
+      const f = e.target.files[0]; if (!f) return;
+      try { const d = JSON.parse(await f.text()); if (d.type !== "kstudy-mascot") throw 0;
+        const ok = x => Array.isArray(x) ? x.filter(u => typeof u === "string" && u.startsWith("data:image/")) : [];
+        M = { name: String(d.name || M.name).slice(0, 20), happy: ok(d.happy), neutral: ok(d.neutral), upset: ok(d.upset) };
+        if (!saveM()) throw 1; render(); $("#mmsg").textContent = "Mascot pack imported.";
+      } catch (er) { $("#mmsg").textContent = er === 1 ? "Not enough storage space for these photos." : "That file isn't a mascot pack."; }
+    };
+    document.querySelectorAll("input[data-mood]").forEach(inp => inp.onchange = async () => {
+      for (const f of inp.files) { try { M[inp.dataset.mood].push(await toSquare(f)); } catch {} }
+      if (!saveM()) { M[inp.dataset.mood].splice(-inp.files.length); $("#mmsg").textContent = "Not enough storage space."; return; }
+      render();
+    });
+    document.querySelectorAll(".th").forEach(b => b.onclick = () => { M[b.dataset.mood].splice(+b.dataset.i, 1); saveM(); render(); });
+    const mc = $("#m-clear"); if (mc) mc.onclick = () => { M.happy = []; M.neutral = []; M.upset = []; saveM(); render(); };
+    let armed = false;
+    $("#reset").onclick = () => { if (!armed) { armed = true; $("#reset").textContent = "Tap again to erase everything"; return; } S = structuredClone(DEF); save(); render(); };
+  }
+}
+document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); scrollTo(0, 0); });
+
+render();
+const nx = document.querySelector(".node.next");
+if (nx) nx.scrollIntoView({ block: "center" });
+
+// ---------- offline ----------
+if ("serviceWorker" in navigator && location.protocol === "https:") {
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+}
+}
