@@ -329,3 +329,5 @@ body::after{background:light-dark(transparent,rgba(5,8,18,.45))}
 .numbtn .n{flex:none;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:#0d1a3d;color:#f3ebdc;font-weight:900}
 .numbtn.done .n{background:#244a33}
 .numbtn small{margin-left:auto;color:var(--mute);font-weight:600}
+.banner{top:calc(50% - 44px)}
+.cbadge{top:42%}
