@@ -108,11 +108,26 @@ function markWord(ko, ok) {
 
 
 // ---------- mascot ----------
-const MKEY = "kstudy.mascot";
-let M;
-try { M = JSON.parse(localStorage.getItem(MKEY) || "null"); } catch { M = null; }
-M = Object.assign({ name: "산타", happy: [], neutral: [], upset: [], body: [] }, M || {});
-const saveM = () => { try { localStorage.setItem(MKEY, JSON.stringify(M)); return true; } catch { return false; } };
+// Several mascots can be stored (MS). M is the one in use; "random" picks a new one each lesson.
+const MKEY = "kstudy.mascot", MSKEY = "kstudy.mascots";
+const okImgs = x => Array.isArray(x) ? x.filter(u => typeof u === "string" && u.startsWith("data:image/")) : [];
+const normM = d => ({ name: String(d?.name || "산타").slice(0, 20), happy: okImgs(d?.happy), neutral: okImgs(d?.neutral), upset: okImgs(d?.upset), body: okImgs(d?.body) });
+const DRAWN = normM({});
+let MS = [];
+try { MS = (JSON.parse(localStorage.getItem(MSKEY) || "[]") || []).map(normM); } catch { MS = []; }
+if (!MS.length) { try { const old = JSON.parse(localStorage.getItem(MKEY) || "null"); if (old) { const m = normM(old); if (m.happy.length + m.neutral.length + m.upset.length + m.body.length) MS = [m]; } } catch {} }
+let M = DRAWN;
+function chooseMascot() {
+  const pickId = S.settings.mascot ?? "random";
+  if (!MS.length || pickId === "drawn") M = DRAWN;
+  else if (pickId === "random") M = MS.length > 1 ? pick(MS.filter(x => x !== M), 1)[0] : MS[0];
+  else M = MS[+pickId] || MS[0];
+}
+chooseMascot();
+const saveM = () => {
+  if (M === DRAWN && (M.happy.length + M.neutral.length + M.upset.length + M.body.length)) { MS.push(M); S.settings.mascot = String(MS.length - 1); save(); }
+  try { localStorage.setItem(MSKEY, JSON.stringify(MS)); localStorage.removeItem(MKEY); return true; } catch { return false; }
+};
 const hasPhotos = () => M.happy.length + M.neutral.length + M.upset.length + M.body.length > 0;
 async function toBody(file) {
   const url = URL.createObjectURL(file);
@@ -239,6 +254,7 @@ window.kdebug = () => R;
 const L = $("#lesson");
 
 function startLesson(l, practice) {
+  if ((S.settings.mascot ?? "random") === "random") chooseMascot();
   const steps = practice ? buildPractice() : buildLesson(l);
   R = { l, practice, steps, i: 0, total: steps.length, right: 0, tries: 0, retried: new Set() };
   L.hidden = false; document.body.style.overflow = "hidden";
@@ -525,6 +541,8 @@ function settingsView() {
     <p class="note">For audio offline on Android: Settings › System › Languages › Text-to-speech › Google › Install voice data › Korean.</p>
     <h3>Mascot</h3>
     <div class="mrow">${mascot("happy")}<div class="bubble"><small>${esc(M.name)}</small>안녕하세요!</div></div>
+    <div class="set"><label for="m-pick">Mascot</label><select id="m-pick">${MS.length > 1 ? `<option value="random" ${(S.settings.mascot ?? "random") === "random" ? "selected" : ""}>Random each lesson</option>` : ""}${MS.map((m, i) => `<option value="${i}" ${M === m && (S.settings.mascot ?? "random") !== "random" ? "selected" : ""}>${esc(m.name)}</option>`).join("")}<option value="drawn" ${S.settings.mascot === "drawn" || !MS.length ? "selected" : ""}>Drawn Santa</option></select></div>
+    <p class="note">Showing: ${esc(M.name)}. Photo settings below change this mascot.</p>
     <div class="set"><label for="m-name">Mascot name</label><input id="m-name" class="search" style="margin:0;max-width:50%" value="${esc(M.name)}"></div>
     <p class="note">Import a mascot pack (.json), or add your own photos for each mood. Photos stay on this phone only.</p>
     <label class="big ghost filebtn">Import mascot pack<input type="file" id="m-pack" accept=".json,application/json,text/plain,*/*" hidden></label>
@@ -556,13 +574,17 @@ function bind() {
     $("#s-rate").onchange = e => { set("rate", +e.target.value); render(); };
     $("#copy").onclick = async () => { const t = JSON.stringify(S); $("#bk").value = t; try { await navigator.clipboard.writeText(t); $("#bkmsg").textContent = "Copied to clipboard."; } catch { $("#bkmsg").textContent = "Select the text above and copy it."; } };
     $("#restore").onclick = () => { try { const d = JSON.parse($("#bk").value); if (!d || typeof d !== "object" || !("words" in d)) throw 0; S = Object.assign(structuredClone(DEF), d); save(); render(); $("#bkmsg").textContent = "Restored."; } catch { $("#bkmsg").textContent = "That doesn't look like a backup."; } };
+    $("#m-pick").onchange = e => { S.settings.mascot = e.target.value; save(); chooseMascot(); render(); };
     $("#m-name").onchange = e => { M.name = e.target.value.trim() || "산타"; saveM(); };
     $("#m-pack").onchange = async e => {
       const f = e.target.files[0]; if (!f) return;
-      try { const d = JSON.parse(await f.text()); if (d.type !== "kstudy-mascot") throw 0;
-        const ok = x => Array.isArray(x) ? x.filter(u => typeof u === "string" && u.startsWith("data:image/")) : [];
-        M = { name: String(d.name || M.name).slice(0, 20), happy: ok(d.happy), neutral: ok(d.neutral), upset: ok(d.upset), body: ok(d.body) };
-        if (!saveM()) throw 1; render(); $("#mmsg").textContent = "Mascot pack imported.";
+      try { const d = JSON.parse(await f.text());
+        const packs = d.type === "kstudy-mascot-set" ? (d.mascots || []) : d.type === "kstudy-mascot" ? [d] : null;
+        if (!packs || !packs.length) throw 0;
+        const prev = MS; MS = packs.map(normM);
+        S.settings.mascot = MS.length > 1 ? "random" : "0"; save(); chooseMascot();
+        if (!saveM()) { MS = prev; chooseMascot(); throw 1; }
+        render(); $("#mmsg").textContent = `Imported ${MS.map(m => m.name).join(", ")}.`;
       } catch (er) { $("#mmsg").textContent = er === 1 ? "Not enough storage space for these photos." : "That file isn't a mascot pack."; }
     };
     document.querySelectorAll("input[data-mood]").forEach(inp => inp.onchange = async () => {
