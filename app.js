@@ -113,9 +113,26 @@ const MKEY = "kstudy.mascot", MSKEY = "kstudy.mascots";
 const okImgs = x => Array.isArray(x) ? x.filter(u => typeof u === "string" && u.startsWith("data:image/")) : [];
 const normM = d => ({ name: String(d?.name || "산타").slice(0, 20), happy: okImgs(d?.happy), neutral: okImgs(d?.neutral), upset: okImgs(d?.upset), body: okImgs(d?.body) });
 const DRAWN = normM({});
+// Mascot photos live in IndexedDB (room for large, high-quality images); older versions used localStorage.
 let MS = [];
-try { MS = (JSON.parse(localStorage.getItem(MSKEY) || "[]") || []).map(normM); } catch { MS = []; }
-if (!MS.length) { try { const old = JSON.parse(localStorage.getItem(MKEY) || "null"); if (old) { const m = normM(old); if (m.happy.length + m.neutral.length + m.upset.length + m.body.length) MS = [m]; } } catch {} }
+const idb = (() => {
+  let dbp;
+  const open = () => dbp || (dbp = new Promise((res, rej) => { const r = indexedDB.open("kstudy", 1); r.onupgradeneeded = () => r.result.createObjectStore("kv"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }));
+  const tx = (mode, fn) => open().then(db => new Promise((res, rej) => { const t = db.transaction("kv", mode), q = fn(t.objectStore("kv")); t.oncomplete = () => res(q?.result); t.onerror = t.onabort = () => rej(t.error); }));
+  return { get: k => tx("readonly", st => st.get(k)), set: (k, v) => tx("readwrite", st => st.put(v, k)) };
+})();
+async function loadMascots() {
+  try { const v = await idb.get("mascots"); if (Array.isArray(v)) MS = v.map(normM); } catch {}
+  if (!MS.length) {
+    let legacy = [];
+    try { legacy = (JSON.parse(localStorage.getItem(MSKEY) || "[]") || []).map(normM); } catch {}
+    if (!legacy.length) { try { const old = JSON.parse(localStorage.getItem(MKEY) || "null"); if (old) legacy = [normM(old)]; } catch {} }
+    legacy = legacy.filter(m => m.happy.length + m.neutral.length + m.upset.length + m.body.length);
+    if (legacy.length) { MS = legacy; try { await idb.set("mascots", MS); localStorage.removeItem(MSKEY); localStorage.removeItem(MKEY); } catch {} }
+  }
+  chooseMascot();
+}
+if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
 let M = DRAWN;
 function chooseMascot() {
   const pickId = S.settings.mascot ?? "random";
@@ -123,20 +140,19 @@ function chooseMascot() {
   else if (pickId === "random") M = MS.length > 1 ? pick(MS.filter(x => x !== M), 1)[0] : MS[0];
   else M = MS[+pickId] || MS[0];
 }
-chooseMascot();
-const saveM = () => {
+const saveM = async () => {
   if (M === DRAWN && (M.happy.length + M.neutral.length + M.upset.length + M.body.length)) { MS.push(M); S.settings.mascot = String(MS.length - 1); save(); }
-  try { localStorage.setItem(MSKEY, JSON.stringify(MS)); localStorage.removeItem(MKEY); return true; } catch { return false; }
+  try { await idb.set("mascots", MS); return true; } catch { return false; }
 };
 const hasPhotos = () => M.happy.length + M.neutral.length + M.upset.length + M.body.length > 0;
 async function toBody(file) {
   const url = URL.createObjectURL(file);
   try {
     const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
-    const k = Math.min(1, 600 / img.height, 340 / img.width);
+    const k = Math.min(1, 1600 / img.height, 1100 / img.width);
     const c = document.createElement("canvas"); c.width = img.width * k | 0; c.height = img.height * k | 0;
     c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-    return c.toDataURL("image/webp", 0.8);
+    return c.toDataURL("image/webp", 0.92);
   } finally { URL.revokeObjectURL(url); }
 }
 function face(mood) {
@@ -157,10 +173,10 @@ async function toSquare(file) {
   const url = URL.createObjectURL(file);
   try {
     const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
-    const c = document.createElement("canvas"); c.width = c.height = 300;
+    const S2 = Math.min(800, img.width, img.height), c = document.createElement("canvas"); c.width = c.height = S2;
     const s = Math.min(img.width, img.height), sx = (img.width - s) / 2, sy = Math.max(0, (img.height - s) / 4);
-    c.getContext("2d").drawImage(img, sx, sy, s, s, 0, 0, 300, 300);
-    return c.toDataURL("image/jpeg", 0.82);
+    c.getContext("2d").drawImage(img, sx, sy, s, s, 0, 0, S2, S2);
+    return c.toDataURL("image/jpeg", 0.92);
   } finally { URL.revokeObjectURL(url); }
 }
 
@@ -583,13 +599,13 @@ function bind() {
         if (!packs || !packs.length) throw 0;
         const prev = MS; MS = packs.map(normM);
         S.settings.mascot = MS.length > 1 ? "random" : "0"; save(); chooseMascot();
-        if (!saveM()) { MS = prev; chooseMascot(); throw 1; }
+        if (!(await saveM())) { MS = prev; chooseMascot(); throw 1; }
         render(); $("#mmsg").textContent = `Imported ${MS.map(m => m.name).join(", ")}.`;
       } catch (er) { $("#mmsg").textContent = er === 1 ? "Not enough storage space for these photos." : "That file isn't a mascot pack."; }
     };
     document.querySelectorAll("input[data-mood]").forEach(inp => inp.onchange = async () => {
       for (const f of inp.files) { try { M[inp.dataset.mood].push(await (inp.dataset.mood === "body" ? toBody(f) : toSquare(f))); } catch {} }
-      if (!saveM()) { M[inp.dataset.mood].splice(-inp.files.length); $("#mmsg").textContent = "Not enough storage space."; return; }
+      if (!(await saveM())) { M[inp.dataset.mood].splice(-inp.files.length); $("#mmsg").textContent = "Not enough storage space."; return; }
       render();
     });
     document.querySelectorAll(".th").forEach(b => b.onclick = () => { M[b.dataset.mood].splice(+b.dataset.i, 1); saveM(); render(); });
@@ -603,6 +619,7 @@ document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => { tab =
 render();
 const nx = document.querySelector(".node.next");
 if (nx) nx.scrollIntoView({ block: "center" });
+loadMascots().then(() => { if (!R) { const y = scrollY; render(); scrollTo(0, y); } });
 
 // ---------- offline ----------
 if ("serviceWorker" in navigator && location.protocol === "https:") {
