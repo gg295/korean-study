@@ -272,7 +272,7 @@ const L = $("#lesson");
 function startLesson(l, practice) {
   if ((S.settings.mascot ?? "random") === "random") chooseMascot();
   const steps = practice ? buildPractice() : buildLesson(l);
-  R = { l, practice, steps, i: 0, total: steps.length, right: 0, tries: 0, retried: new Set() };
+  R = { l, practice, steps, i: 0, total: steps.length, right: 0, tries: 0, combo: 0, retried: new Set() };
   L.hidden = false; document.body.style.overflow = "hidden";
   history.pushState({ lesson: 1 }, "");
   renderStep();
@@ -287,7 +287,7 @@ addEventListener("popstate", () => { if (R) quitLesson(true); });
 
 function shell(body, foot) {
   const pct = Math.round(100 * R.i / R.steps.length);
-  L.innerHTML = `<div class="lhead"><button class="x" id="quit" aria-label="Quit lesson">${CLOSE}</button><div class="prog"><i style="width:${pct}%"></i></div></div>
+  L.innerHTML = `<div class="lhead"><button class="x" id="quit" aria-label="Quit lesson">${CLOSE}</button><div class="prog ${R.combo >= 3 ? "hot" : ""}"><i style="width:${pct}%"></i></div><span class="cmb ${R.combo >= 2 ? "on" : ""}" id="cmb">${R.combo >= 2 ? `🔥 x${R.combo}` : ""}</span></div>
   <div class="lbody">${body}</div><div class="lfoot" id="foot"><div class="in">${foot}</div></div>`;
   $("#quit").onclick = () => quitLesson();
   L.querySelectorAll("[data-say]").forEach(b => b.onclick = () => speak(b.dataset.say, b.classList.contains("slow")));
@@ -339,6 +339,7 @@ function renderMC(st) {
       if (c === st.answer) b.classList.add("right"); else if (c === sel) b.classList.add("wrong");
       const tr = st.isFill ? (c === st.answer ? "✓ " : "✗ ") + (window.GLOSS?.[c] || (c === st.answer ? "correct" : "doesn't fit here")).replace(/^✗ /, "") : st.kochoices ? TR.get(c) : RTR.get(c);
       if (tr) b.insertAdjacentHTML("beforeend", `<small class="tr">${esc(tr)}</small>`); });
+    hitFx(L.querySelector(".ch.sel"), ok);
     const ansTr = st.isFill ? `${st.full} · ${st.sub}` : st.kochoices ? `${st.answer}${TR.get(st.answer) ? " · " + TR.get(st.answer) : ""}` : `${st.answer}${RTR.get(st.answer) ? " · " + RTR.get(st.answer) : ""}`;
     result(ok, ansTr, st.word, st.say || (st.kochoices ? st.answer : st.ko));
   };
@@ -355,10 +356,10 @@ function renderMatch(st) {
     const k = a.dataset.k, e = b.dataset.e;
     if (map[k] === e) {
       [a, b].forEach(x => { x.classList.remove("sel"); x.classList.add("right"); x.disabled = true; });
-      markWord(k, true); beep(true); left_--;
-      if (!left_) { R.right++; R.tries++; R.combo = (R.combo || 0) + 1; save(); $("#go").disabled = false; $("#go").textContent = "Continue"; $("#go").onclick = next; }
+      markWord(k, true); beep(true); left_--; hitFx(b, true);
+      if (!left_) { R.right++; R.tries++; R.combo = miss ? 0 : (R.combo || 0) + 1; comboMeter(); save(); $("#go").disabled = false; $("#go").textContent = "Continue"; $("#go").onclick = next; }
     } else {
-      miss = true; beep(false); const aa = a, bb = b;
+      miss = true; beep(false); buzz([50, 40, 50]); const aa = a, bb = b;
       [aa, bb].forEach(x => x.classList.add("wrong")); setTimeout(() => [aa, bb].forEach(x => x.classList.remove("wrong", "sel")), 500);
     }
     a = b = null;
@@ -382,6 +383,7 @@ function renderBuild(st) {
     const got = chosen.map(i => st.tiles[i]).join(" ");
     const ok = norm(got) === norm(st.answer.join(" "));
     L.querySelectorAll(".tk").forEach(b => b.disabled = true);
+    R.combo = ok ? R.combo : 0; hitFx($("#ans"), ok);
     result(ok, `${st.say} · ${st.en}`, null, st.say, got);
   };
 }
@@ -424,12 +426,14 @@ function renderType(st) {
     if (!ok && !second) {
       const d = nearDiff(tin.value, st.answer);
       if (d) {
+        hitFx(tin, false);
         second = true;
         $("#hintbox").insertAdjacentHTML("afterbegin", `<div class="near"><b>Almost! Try once more.</b><div class="diff">${d}</div></div>`);
         beep(false); tin.focus();
         return;
       }
     }
+    hitFx(tin, ok);
     tin.disabled = true; const h = $("#hint"); if (h) h.disabled = true; result(norm(tin.value) === norm(st.answer), `${st.answer} · ${st.en}`, st.hinted ? null : st.word, st.answer, tin.value.trim()); };
 }
 
@@ -452,6 +456,35 @@ function nearDiff(typed, answer) {
   }
   return same ? out.join("") : null;
 }
+// ---------- hit feedback: pop, hitmarker, +XP, vibration, combo meter, streak banners ----------
+function buzz(p) { try { navigator.vibrate?.(p); } catch {} }
+function hitFx(el, ok) {
+  if (!el) return;
+  el.classList.remove("hitpop", "misshake"); void el.offsetWidth;
+  el.classList.add(ok ? "hitpop" : "misshake");
+  if (!ok) { buzz([50, 40, 50]); return; }
+  buzz(R && R.combo >= 2 ? [20, 30, 40] : 25);
+  const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+  const hm = document.createElement("div"); hm.className = "hm"; hm.innerHTML = "<i></i><i></i><i></i><i></i>";
+  hm.style.left = x + "px"; hm.style.top = y + "px";
+  const pl = document.createElement("div"); pl.className = "plus"; pl.textContent = "+" + (R && R.combo >= 2 ? 10 + 5 * Math.min(R.combo, 6) : 10);
+  pl.style.left = Math.min(innerWidth - 40, r.right - 30) + "px"; pl.style.top = y + "px";
+  document.body.append(hm, pl); setTimeout(() => { hm.remove(); pl.remove(); }, 950);
+}
+const STREAKS = { 3: ["3 연속!", "STREAK"], 5: ["5 연속! 대박!", "UNSTOPPABLE"], 7: ["7 연속!", "ON FIRE"], 10: ["10 연속! 천재!", "LEGENDARY"], 15: ["15 연속!", "GODLIKE"] };
+function comboMeter() {
+  const c = $("#cmb"), pr = L.querySelector(".prog");
+  if (!c || !R) return;
+  c.textContent = R.combo >= 2 ? `🔥 x${R.combo}` : "";
+  c.classList.toggle("on", R.combo >= 2);
+  pr?.classList.toggle("hot", R.combo >= 3);
+  if (R.combo >= 2) { c.classList.remove("bump"); void c.offsetWidth; c.classList.add("bump"); }
+  const sb = STREAKS[R.combo];
+  if (sb) {
+    const b = document.createElement("div"); b.className = "banner"; b.innerHTML = `<b>${sb[0]}<small>${sb[1]}</small></b>`;
+    document.body.append(b); setTimeout(() => b.remove(), 1600); buzz([30, 40, 30, 40, 60]);
+  }
+}
 function result(ok, answer, word, say, yours) {
   R.tries++;
   R.combo = ok ? (R.combo || 0) + 1 : 0;
@@ -465,6 +498,7 @@ function result(ok, answer, word, say, yours) {
   const [k, e] = pick(ok ? CHEER : SCOLD, 1)[0];
   foot.querySelector(".in").innerHTML = `<div class="fbrow">${mascot(ok ? "happy" : "upset", "pop")}<div class="fb"><b>${k} <small>${e}</small></b>${yours != null && !ok ? `<span class="yours">You wrote: ${esc(yours)}</span>` : ""}<span>${ok ? "" : "Answer: "}${esc(answer)}</span></div></div><button class="big" id="go">Continue</button>`;
   if (ok && R.combo >= 3) showCombo(foot);
+  comboMeter();
   const shownAt = Date.now();
   $("#go").onclick = () => { if (Date.now() - shownAt > 400) next(); };
 }
