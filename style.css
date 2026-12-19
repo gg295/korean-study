@@ -240,7 +240,7 @@ textarea{width:100%;min-height:90px;font-size:14px;border-radius:12px;border:2px
   --blue:#1d1a17; --blue2:light-dark(#1d1a17,#efe6d4);
 }
 body{background:var(--bg)}
-body::before{content:"";position:fixed;inset:0;z-index:-1;background:var(--bgimg,url(bg.svg)) center bottom/cover no-repeat}
+body::before{content:"";position:fixed;inset:0;z-index:-1;background:var(--bgimg,url(bg.jpg)) center/cover no-repeat}
 body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:light-dark(transparent,rgba(12,10,8,.62))}
 #top{background:light-dark(rgba(243,235,220,.86),rgba(21,19,15,.86));color:var(--ink);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border-bottom:2px solid var(--line)}
 .brand{font-family:"Nanum Brush Script","Noto Serif KR",serif;font-size:26px}
@@ -266,7 +266,7 @@ body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;bac
 .ch.sel{border-color:var(--inkc);background:light-dark(#efe3cc,#3d362d)}
 .goal .bar i{background:var(--seal)}
 #lesson{background:var(--bg)}
-#lesson::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--bgimg,url(bg.svg)) center bottom/cover no-repeat;opacity:.35}
+#lesson::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--bgimg,url(bg.jpg)) center/cover no-repeat;opacity:.35}
 #lesson{isolation:isolate}
 .ch,.tk,.typein{background:var(--card)}
 #streak svg{fill:#e0662a}#xp svg{fill:#d4a017}
