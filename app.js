@@ -134,6 +134,7 @@ async function loadMascots() {
 }
 if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
 let M = DRAWN;
+let hasBg = false, bgUrl = null;
 function chooseMascot() {
   const pickId = S.settings.mascot ?? "random";
   if (!MS.length || pickId === "drawn") M = DRAWN;
@@ -589,6 +590,9 @@ function settingsView() {
     <div class="set"><label for="s-rate">Speech speed<small>${st.rate}×</small></label><input type="range" id="s-rate" min="0.5" max="1.2" step="0.1" value="${st.rate}"></div>
     <div class="set"><label>Korean voice<small>${voice ? esc(voice.name) : canSpeak() ? "No Korean voice found yet" : "Speech isn't supported in this browser"}</small></label><button class="spk" data-say="안녕하세요. 저는 곤잘로예요." aria-label="Test voice">${SPK}</button></div>
     <p class="note">For audio offline on Android: Settings › System › Languages › Text-to-speech › Google › Install voice data › Korean.</p>
+    <h3>Background</h3>
+    <p class="note">${hasBg ? "Using your own background image." : "Using the painted background."} Your image stays on this phone only.</p>
+    <div class="row"><label class="big ghost filebtn">Choose background image<input type="file" id="bg-file" accept="image/*" hidden></label>${hasBg ? '<button class="big ghost" id="bg-reset" style="margin:10px 0">Use painted background</button>' : ""}</div>
     <h3>Mascot</h3>
     <div class="mrow">${mascot("happy")}<div class="bubble"><small>${esc(M.name)}</small>안녕하세요!</div></div>
     <div class="set"><label for="m-pick">Mascot</label><select id="m-pick">${MS.length > 1 ? `<option value="random" ${(S.settings.mascot ?? "random") === "random" ? "selected" : ""}>Random each lesson</option>` : ""}${MS.map((m, i) => `<option value="${i}" ${M === m && (S.settings.mascot ?? "random") !== "random" ? "selected" : ""}>${esc(m.name)}</option>`).join("")}<option value="drawn" ${S.settings.mascot === "drawn" || !MS.length ? "selected" : ""}>Drawn Santa</option></select></div>
@@ -624,6 +628,8 @@ function bind() {
     $("#s-rate").onchange = e => { set("rate", +e.target.value); render(); };
     $("#copy").onclick = async () => { const t = JSON.stringify(S); $("#bk").value = t; try { await navigator.clipboard.writeText(t); $("#bkmsg").textContent = "Copied to clipboard."; } catch { $("#bkmsg").textContent = "Select the text above and copy it."; } };
     $("#restore").onclick = () => { try { const d = JSON.parse($("#bk").value); if (!d || typeof d !== "object" || !("words" in d)) throw 0; S = Object.assign(structuredClone(DEF), d); save(); render(); $("#bkmsg").textContent = "Restored."; } catch { $("#bkmsg").textContent = "That doesn't look like a backup."; } };
+    $("#bg-file").onchange = async e => { const f = e.target.files[0]; if (!f) return; try { await idb.set("bg", f); applyBg(f); render(); } catch { $("#mmsg").textContent = "Couldn't save that image."; } };
+    const br = $("#bg-reset"); if (br) br.onclick = async () => { try { await idb.set("bg", null); } catch {} applyBg(null); render(); };
     $("#m-pick").onchange = e => { S.settings.mascot = e.target.value; save(); chooseMascot(); render(); };
     $("#m-name").onchange = e => { M.name = e.target.value.trim() || "산타"; saveM(); };
     $("#m-pack").onchange = async e => {
@@ -653,6 +659,13 @@ document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => { tab =
 render();
 const nx = document.querySelector(".node.next");
 if (nx) nx.scrollIntoView({ block: "center" });
+function applyBg(blob) {
+  if (bgUrl) URL.revokeObjectURL(bgUrl);
+  bgUrl = blob ? URL.createObjectURL(blob) : null; hasBg = !!blob;
+  if (bgUrl) document.documentElement.style.setProperty("--bgimg", `url("${bgUrl}")`);
+  else document.documentElement.style.removeProperty("--bgimg");
+}
+idb.get("bg").then(b => { if (b) applyBg(b); }).catch(() => {});
 loadMascots().then(() => { if (!R) { const y = scrollY; render(); scrollTo(0, y); } });
 
 // ---------- offline ----------
