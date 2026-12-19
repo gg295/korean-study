@@ -662,8 +662,9 @@ if (nx) nx.scrollIntoView({ block: "center" });
 function applyBg(blob) {
   if (bgUrl) URL.revokeObjectURL(bgUrl);
   bgUrl = blob ? URL.createObjectURL(blob) : null; hasBg = !!blob;
-  if (bgUrl) document.documentElement.style.setProperty("--bgimg", `url("${bgUrl}")`);
-  else document.documentElement.style.removeProperty("--bgimg");
+  const st = document.documentElement.style;
+  if (bgUrl) { st.setProperty("--bgimg", `url("${bgUrl}")`); const im = new Image(); im.onload = () => st.setProperty("--bgar", (im.width / im.height).toFixed(4)); im.src = bgUrl; }
+  else { st.removeProperty("--bgimg"); st.removeProperty("--bgar"); }
 }
 idb.get("bg").then(b => { if (b) applyBg(b); }).catch(() => {});
 loadMascots().then(() => { if (!R) { const y = scrollY; render(); scrollTo(0, y); } });

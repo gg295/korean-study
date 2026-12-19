@@ -311,11 +311,13 @@ body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;bac
 #lesson::before{opacity:.14}
 body::after{background:light-dark(transparent,rgba(5,8,18,.45))}
 
-/* wide screens: sharp painting in the middle, blurred zoomed copy on the sides */
+/* wide screens: folding-screen panels, the painting sharp in the middle with mirrored copies beside it */
 #bgc{display:none}
 @media (min-aspect-ratio:10/16){
-  body::before{filter:blur(28px) saturate(1.1) brightness(.92);transform:scale(1.15)}
-  #bgc{display:block;position:fixed;inset:0;z-index:-1;pointer-events:none;background:var(--bgimg,url(bg.jpg)) center/contain no-repeat;
-    -webkit-mask-image:linear-gradient(90deg,transparent,#000 6%,#000 94%,transparent);mask-image:linear-gradient(90deg,transparent,#000 6%,#000 94%,transparent)}
+  #bgc{display:flex;justify-content:center;position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden}
+  #bgc i{flex:none;height:100%;aspect-ratio:var(--bgar,.5627);background:var(--bgimg,url(bg.jpg)) center/100% 100% no-repeat;box-shadow:inset 1px 0 0 rgba(60,45,25,.35),inset -1px 0 0 rgba(60,45,25,.35)}
+  #bgc i:not(.c){transform:scaleX(-1)}
+  #bgc i.f{transform:none}
+  #bgc i:not(.c)::after{content:"";display:block;height:100%;background:rgba(243,235,220,.12)}
   #lesson::before{background-size:contain;background-position:center}
 }
