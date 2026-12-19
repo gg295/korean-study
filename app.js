@@ -265,14 +265,42 @@ function buildPractice() {
   return [steps[0], ...shuffle(steps.slice(1))];
 }
 
+// ---------- numbers practice ----------
+function numSteps(set) {
+  const items = [], seenKo = new Set();
+  for (let k = 0; items.length < 10 && k < 200; k++) { const it = set.gen(); if (!seenKo.has(it.ko)) { seenKo.add(it.ko); items.push(it); } }
+  const pool = []; for (let k = 0; k < 60; k++) pool.push(set.gen());
+  const others = (it, n) => {
+    const seen = new Set([it.ko, it.en]), out = [];
+    const ranked = pool.map(x => [x, alike(it.ko, x.ko) + Math.random() * 2]).sort((a, b) => b[1] - a[1]).map(x => x[0]);
+    for (const x of ranked) { if (out.length >= n) break; if (!seen.has(x.ko) && !seen.has(x.en)) { seen.add(x.ko); seen.add(x.en); out.push(x); } }
+    return out;
+  };
+  const tr = list => Object.fromEntries(list.flatMap(x => [[x.ko, x.en], [x.en, x.ko]]));
+  const steps = [{ t: "tips", title: set.title, tips: set.tips }];
+  items.forEach((it, i) => {
+    const o = others(it, 3), all = [it, ...o];
+    const kind = ["ko", "en", "listen", "type", "ko", "en", "type", "listen", "ko", "type"][i];
+    if (kind === "ko") steps.push({ t: "mc", q: "Which is the Korean for this?", en: it.en, kochoices: true, choices: shuffle(all.map(x => x.ko)), answer: it.ko, say: it.ko, trmap: tr(all) });
+    else if (kind === "en") steps.push({ t: "mc", q: "What does this mean?", ko: it.ko, choices: shuffle(all.map(x => x.en)), answer: it.en, trmap: tr(all) });
+    else if (kind === "listen" && canSpeak()) steps.push({ t: "mc", q: "What do you hear?", listen: it.ko, choices: shuffle(all.map(x => x.en)), answer: it.en, trmap: tr(all) });
+    else steps.push({ t: "type", q: "Write this in Korean", en: it.en, answer: it.ko, alts: it.alts || [] });
+  });
+  return steps;
+}
+function startNumbers(id) {
+  const set = NUMSETS.flatMap(g => g.sets).find(s => s.id === id);
+  if (set) startLesson({ id: set.id, title: set.title }, false, numSteps(set));
+}
+
 // ---------- lesson runner ----------
 let R = null; // running lesson
 window.kdebug = () => R;
 const L = $("#lesson");
 
-function startLesson(l, practice) {
+function startLesson(l, practice, custom) {
   if ((S.settings.mascot ?? "random") === "random") chooseMascot();
-  const steps = practice ? buildPractice() : buildLesson(l);
+  const steps = custom || (practice ? buildPractice() : buildLesson(l));
   R = { l, practice, steps, i: 0, total: steps.length, right: 0, tries: 0, combo: 0, retried: new Set() };
   L.hidden = false; document.body.style.overflow = "hidden";
   history.pushState({ lesson: 1 }, "");
@@ -338,10 +366,10 @@ function renderMC(st) {
     const ok = sel === st.answer;
     L.querySelectorAll(".ch").forEach(b => { const c = st.choices[+b.dataset.i]; b.disabled = true;
       if (c === st.answer) b.classList.add("right"); else if (c === sel) b.classList.add("wrong");
-      const tr = st.isFill ? (c === st.answer ? "✓ " : "✗ ") + (window.GLOSS?.[c] || (c === st.answer ? "correct" : "doesn't fit here")).replace(/^✗ /, "") : st.kochoices ? TR.get(c) : RTR.get(c);
+      const tr = st.trmap ? st.trmap[c] : st.isFill ? (c === st.answer ? "✓ " : "✗ ") + (window.GLOSS?.[c] || (c === st.answer ? "correct" : "doesn't fit here")).replace(/^✗ /, "") : st.kochoices ? TR.get(c) : RTR.get(c);
       if (tr) b.insertAdjacentHTML("beforeend", `<small class="tr">${esc(tr)}</small>`); });
     hitFx(L.querySelector(".ch.sel"), ok);
-    const ansTr = st.isFill ? `${st.full} · ${st.sub}` : st.kochoices ? `${st.answer}${TR.get(st.answer) ? " · " + TR.get(st.answer) : ""}` : `${st.answer}${RTR.get(st.answer) ? " · " + RTR.get(st.answer) : ""}`;
+    const ansTr = st.trmap ? `${st.answer} · ${st.trmap[st.answer]}` : st.isFill ? `${st.full} · ${st.sub}` : st.kochoices ? `${st.answer}${TR.get(st.answer) ? " · " + TR.get(st.answer) : ""}` : `${st.answer}${RTR.get(st.answer) ? " · " + RTR.get(st.answer) : ""}`;
     result(ok, ansTr, st.word, st.say || (st.kochoices ? st.answer : st.ko));
   };
 }
@@ -423,7 +451,8 @@ function renderType(st) {
   $("#skip").onclick = () => { R.steps[R.i] = mcKorean(ALLWORDS.find(w => w.ko === st.answer) || { ko: st.answer, en: st.en }, ALLWORDS); renderStep(); };
   let second = false;
   $("#go").onclick = () => {
-    const ok = norm(tin.value) === norm(st.answer);
+    const okv = v => [st.answer, ...(st.alts || [])].some(a => norm(v) === norm(a));
+    const ok = okv(tin.value);
     if (!ok && !second) {
       const d = nearDiff(tin.value, st.answer);
       if (d) {
@@ -435,7 +464,7 @@ function renderType(st) {
       }
     }
     hitFx(tin, ok);
-    tin.disabled = true; const h = $("#hint"); if (h) h.disabled = true; result(norm(tin.value) === norm(st.answer), `${st.answer} · ${st.en}`, st.hinted ? null : st.word, st.answer, tin.value.trim()); };
+    tin.disabled = true; const h = $("#hint"); if (h) h.disabled = true; result(ok, `${st.answer}${(st.alts || []).filter(a => norm(a) !== norm(st.answer)).map(a => " (or " + a + ")").join("")} · ${st.en}`, st.hinted ? null : st.word, st.answer, tin.value.trim()); };
 }
 
 // syllable-level alignment: green for right syllables, amber for wrong, missing or extra ones.
@@ -566,7 +595,10 @@ function practiceView() {
   return `<div class="page"><h1>Practice</h1><p class="lead">A mixed review of the words you've met, weakest and due words first.</p>
     <div class="cards" style="grid-template-columns:1fr 1fr 1fr"><div class="tile"><b>${seen.length}</b><small>words seen</small></div><div class="tile"><b>${due}</b><small>due now</small></div><div class="tile"><b>${strong}</b><small>strong</small></div></div>
     <button class="big" id="prac">Start practice</button>
-    <p class="note" style="margin-top:16px">${seen.length < 8 ? "You haven't seen many words yet, so practice will use Unit 7 words." : "Each correct answer pushes a word further out; mistakes bring it back sooner."}</p></div>`;
+    <p class="note" style="margin-top:16px">${seen.length < 8 ? "You haven't seen many words yet, so practice will use Unit 7 words." : "Each correct answer pushes a word further out; mistakes bring it back sooner."}</p>
+    <h2 class="numh">Numbers</h2>
+    ${NUMSETS.map(g => `<h3>${esc(g.group)}</h3><div class="numgrid">${g.sets.map((s, i) => `<button class="numbtn ${S.done[s.id] ? "done" : ""}" data-num="${s.id}"><span class="n">${i + 1}</span><span>${esc(s.title)}</span>${S.done[s.id] ? `<small>${S.done[s.id]}×</small>` : ""}</button>`).join("")}</div>`).join("")}
+    <p class="note">New questions every time you play.</p></div>`;
 }
 function wordsView() {
   return `<div class="page"><h1>Words</h1><p class="lead">${ALLWORDS.length} words. Tap a word to hear it.</p>
@@ -619,6 +651,7 @@ function bind() {
   document.querySelectorAll("[data-l]").forEach(b => b.onclick = () => startLesson(LESSONS.find(l => l.id === b.dataset.l)));
   document.querySelectorAll("#view [data-say]").forEach(b => b.onclick = () => speak(b.dataset.say));
   const p = $("#prac"); if (p) p.onclick = () => startLesson(null, true);
+  document.querySelectorAll("[data-num]").forEach(b => b.onclick = () => startNumbers(b.dataset.num));
   const q = $("#q"); if (q) q.oninput = () => { $("#wl").innerHTML = wordList(q.value); document.querySelectorAll("#wl [data-say]").forEach(b => b.onclick = () => speak(b.dataset.say)); };
   if (tab === "settings") {
     const set = (k, v) => { S.settings[k] = v; save(); };

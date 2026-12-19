@@ -321,3 +321,11 @@ body::after{background:light-dark(transparent,rgba(5,8,18,.45))}
   #bgc i:not(.c)::after{content:"";display:block;height:100%;background:rgba(243,235,220,.12)}
   #lesson::before{background-size:contain;background-position:center}
 }
+
+/* numbers practice */
+.numh{font-size:24px;margin:26px 0 0}
+.numgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.numbtn{display:flex;align-items:center;gap:10px;text-align:left;border:2px solid var(--line);border-bottom-width:4px;background:var(--card);border-radius:14px;padding:12px;min-height:64px;font-weight:700;font-size:15px}
+.numbtn .n{flex:none;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:#0d1a3d;color:#f3ebdc;font-weight:900}
+.numbtn.done .n{background:#244a33}
+.numbtn small{margin-left:auto;color:var(--mute);font-weight:600}
