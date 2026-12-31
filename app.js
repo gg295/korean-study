@@ -1,13 +1,15 @@
 {
 // ---------- storage ----------
-const KEY = "kstudy.v1";
+// Version 1 shares this site's browser storage, so version 2 uses its own names. On first run it copies version 1's data and never writes to it.
+const KEY = "kstudy2.v1", V1KEY = "kstudy.v1";
 const DEF = { xp: 0, streak: 0, lastDay: "", days: {}, done: {}, words: {},
   settings: { sound: true, auto: true, rate: 0.9, goal: 30 } };
 let S;
-try { S = Object.assign(structuredClone(DEF), JSON.parse(localStorage.getItem(KEY) || "{}")); }
+try { S = Object.assign(structuredClone(DEF), JSON.parse(localStorage.getItem(KEY) || localStorage.getItem(V1KEY) || "{}")); }
 catch { S = structuredClone(DEF); }
 S.settings = Object.assign({}, DEF.settings, S.settings);
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} };
+save();
 
 const today = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const yesterday = () => { const d = new Date(); d.setDate(d.getDate() - 1); return today(d); };
@@ -117,8 +119,18 @@ const DRAWN = normM({});
 let MS = [];
 const idb = (() => {
   let dbp;
-  const open = () => dbp || (dbp = new Promise((res, rej) => { const r = indexedDB.open("kstudy", 1); r.onupgradeneeded = () => r.result.createObjectStore("kv"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }));
-  const tx = (mode, fn) => open().then(db => new Promise((res, rej) => { const t = db.transaction("kv", mode), q = fn(t.objectStore("kv")); t.oncomplete = () => res(q?.result); t.onerror = t.onabort = () => rej(t.error); }));
+  const openDb = name => new Promise((res, rej) => { const r = indexedDB.open(name, 1); r.onupgradeneeded = () => r.result.createObjectStore("kv"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+  const run = (db, mode, fn) => new Promise((res, rej) => { const t = db.transaction("kv", mode), q = fn(t.objectStore("kv")); t.oncomplete = () => res(q?.result); t.onerror = t.onabort = () => rej(t.error); });
+  // First run only: copy mascots and background from version 1's database.
+  const seed = async db => {
+    if (await run(db, "readonly", st => st.get("seeded"))) return;
+    const old = await openDb("kstudy");
+    const mascots = await run(old, "readonly", st => st.get("mascots")), bg = await run(old, "readonly", st => st.get("bg"));
+    old.close();
+    await run(db, "readwrite", st => { if (mascots) st.put(mascots, "mascots"); if (bg) st.put(bg, "bg"); st.put(true, "seeded"); });
+  };
+  const open = () => dbp || (dbp = openDb("kstudy2").then(async db => { try { await seed(db); } catch {} return db; }));
+  const tx = (mode, fn) => open().then(db => run(db, mode, fn));
   return { get: k => tx("readonly", st => st.get(k)), set: (k, v) => tx("readwrite", st => st.put(v, k)) };
 })();
 async function loadMascots() {
@@ -128,7 +140,7 @@ async function loadMascots() {
     try { legacy = (JSON.parse(localStorage.getItem(MSKEY) || "[]") || []).map(normM); } catch {}
     if (!legacy.length) { try { const old = JSON.parse(localStorage.getItem(MKEY) || "null"); if (old) legacy = [normM(old)]; } catch {} }
     legacy = legacy.filter(m => m.happy.length + m.neutral.length + m.upset.length + m.body.length);
-    if (legacy.length) { MS = legacy; try { await idb.set("mascots", MS); localStorage.removeItem(MSKEY); localStorage.removeItem(MKEY); } catch {} }
+    if (legacy.length) { MS = legacy; try { await idb.set("mascots", MS); } catch {} }
   }
   chooseMascot();
 }
