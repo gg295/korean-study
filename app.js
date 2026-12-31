@@ -133,7 +133,25 @@ const idb = (() => {
   const tx = (mode, fn) => open().then(db => run(db, mode, fn));
   return { get: k => tx("readonly", st => st.get(k)), set: (k, v) => tx("readwrite", st => st.put(v, k)) };
 })();
+// A mascot pack file in the app's folder, in the same format as Settings › Import mascot pack, is the default for everyone.
+// Mascots imported or edited on the device ("own") win over it; ones copied from version 1 don't. Without the file, nothing changes.
+const PACK_FILE = "fictional-mascots.json";
+let own = false, repoPack = [];
+const parsePack = d => (d?.type === "kstudy-mascot-set" ? (Array.isArray(d.mascots) ? d.mascots : []) : d?.type === "kstudy-mascot" ? [d] : []).map(normM);
+const photoCount = m => m.happy.length + m.neutral.length + m.upset.length + m.body.length;
+async function loadRepoPack() {
+  try { const r = await fetch(PACK_FILE); if (r.ok) return parsePack(await r.json()).filter(photoCount); } catch {}
+  return [];
+}
+function useRepoPack() {
+  MS = structuredClone(repoPack);
+  const sig = MS.map(m => m.name).join("|");
+  if (S.settings.pack !== sig) { S.settings.pack = sig; S.settings.mascot = "random"; save(); }
+}
 async function loadMascots() {
+  try { own = !!(await idb.get("own")); } catch {}
+  repoPack = await loadRepoPack();
+  if (repoPack.length && !own) { useRepoPack(); chooseMascot(); return; }
   try { const v = await idb.get("mascots"); if (Array.isArray(v)) MS = v.map(normM); } catch {}
   if (!MS.length) {
     let legacy = [];
@@ -155,7 +173,7 @@ function chooseMascot() {
 }
 const saveM = async () => {
   if (M === DRAWN && (M.happy.length + M.neutral.length + M.upset.length + M.body.length)) { MS.push(M); S.settings.mascot = String(MS.length - 1); save(); }
-  try { await idb.set("mascots", MS); return true; } catch { return false; }
+  try { await idb.set("mascots", MS); await idb.set("own", true); own = true; return true; } catch { return false; }
 };
 const hasPhotos = () => M.happy.length + M.neutral.length + M.upset.length + M.body.length > 0;
 async function toBody(file) {
@@ -649,6 +667,7 @@ function settingsView() {
       <div class="thumbs">${M[md].map((src, i) => `<button class="th ${md}" data-mood="${md}" data-i="${i}" aria-label="Remove photo"><img src="${esc(src)}" alt=""></button>`).join("") || '<span class="note">No photos: using the drawn mascot.</span>'}</div></div>`).join("")}
     <p class="note">Tap a photo to remove it.</p>
     ${hasPhotos() ? '<button class="big ghost" id="m-clear">Remove all mascot photos</button>' : ""}
+    ${own && repoPack.length ? '<button class="big ghost" id="m-default">Use the built-in mascots</button>' : ""}
     <p class="note" id="mmsg"></p>
     <h3>Backup</h3>
     <p class="note">Progress is saved on this device only. Copy it to move it to another device, or paste a backup to restore it.</p>
@@ -680,9 +699,9 @@ function bind() {
     $("#m-pack").onchange = async e => {
       const f = e.target.files[0]; if (!f) return;
       try { const d = JSON.parse(await f.text());
-        const packs = d.type === "kstudy-mascot-set" ? (d.mascots || []) : d.type === "kstudy-mascot" ? [d] : null;
-        if (!packs || !packs.length) throw 0;
-        const prev = MS; MS = packs.map(normM);
+        const packs = parsePack(d);
+        if (!packs.length) throw 0;
+        const prev = MS; MS = packs;
         S.settings.mascot = MS.length > 1 ? "random" : "0"; save(); chooseMascot();
         if (!(await saveM())) { MS = prev; chooseMascot(); throw 1; }
         render(); $("#mmsg").textContent = `Imported ${MS.map(m => m.name).join(", ")}.`;
@@ -695,6 +714,7 @@ function bind() {
     });
     document.querySelectorAll(".th").forEach(b => b.onclick = () => { M[b.dataset.mood].splice(+b.dataset.i, 1); saveM(); render(); });
     const mc = $("#m-clear"); if (mc) mc.onclick = () => { M.happy = []; M.neutral = []; M.upset = []; M.body = []; saveM(); render(); };
+    const md = $("#m-default"); if (md) md.onclick = async () => { try { await idb.set("own", false); } catch {} own = false; S.settings.pack = null; useRepoPack(); chooseMascot(); render(); };
     let armed = false;
     $("#reset").onclick = () => { if (!armed) { armed = true; $("#reset").textContent = "Tap again to erase everything"; return; } S = structuredClone(DEF); save(); render(); };
   }
