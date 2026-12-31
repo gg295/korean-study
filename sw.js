@@ -1,9 +1,10 @@
 // Offline support: try the network first so updates arrive, fall back to the cache when offline.
-const CACHE = "kstudy-v14";
+// Version 2 (in v2/) has its own caches on this site; only ever touch the ones starting with PREFIX.
+const PREFIX = "kstudy-", CACHE = PREFIX + "v15";
 const FILES = ["./", "index.html", "style.css", "app.js", "data.js", "numbers.js", "manifest.webmanifest", "icon-192.png", "icon-512.png", "icon-maskable-512.png", "bg.jpg"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener("activate", e => {
-  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))));
+  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith(PREFIX) && k !== CACHE).map(k => caches.delete(k)))));
   self.clients.claim();
 });
 self.addEventListener("fetch", e => {
