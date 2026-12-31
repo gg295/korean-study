@@ -15,7 +15,18 @@ This is the `v2` branch. Version 1 lives on `main` at https://gg295.github.io/ko
 
 A repository has one Pages site, published from `main`, so every push to this branch copies the app into the `v2/` folder on `main` (see `.github/workflows/publish-v2.yml`). Edit the app here, not in that folder. Bump the cache number in `sw.js` when files are added or removed.
 
-Progress, mascots and background are copied from version 1 the first time version 2 opens, then kept separately.
+Progress and mascots are copied from version 1 the first time version 2 opens, then kept separately.
+
+### Design
+
+A stationery shop in daylight: neobrutalist outlines and hard shadows, 3D push buttons for answers and main actions, and full-width colour blocks joined by a ribbon that draws itself as you scroll.
+
+- `data.js`, `numbers.js`: course content, unchanged from version 1
+- `app.js`: lessons, rewards and screens
+- `stickers.js`: the drawn stickers
+- `sound.js`: sound effects, synthesised in the browser
+- `fx.js`: confetti and page wipes
+- `fonts/`: Bagel Fat One and a renamed Pretendard (SIL Open Font License, see `fonts/LICENSE.txt`), cut down to the characters the app uses. New Korean text outside that set falls back to the device's font.
 
 ### Default mascots
 
