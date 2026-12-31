@@ -9,28 +9,28 @@ A Duolingo-style Korean study app for personal use, following Seoul National Uni
 
 Open the GitHub Pages link in Chrome on Android, then ⋮ › Add to Home screen.
 
-## Version 2
+## Version 3
 
-This is the `v2` branch. Version 1 lives on `main` at https://gg295.github.io/korean-study/ and this version is served from https://gg295.github.io/korean-study/v2/.
+This is the `v3` branch, served from https://gg295.github.io/korean-study/v3/. Version 1 lives on `main` at https://gg295.github.io/korean-study/ and version 2 on the `v2` branch at https://gg295.github.io/korean-study/v2/.
 
-A repository has one Pages site, published from `main`, so every push to this branch copies the app into the `v2/` folder on `main` (see `.github/workflows/publish-v2.yml`). Edit the app here, not in that folder. Bump the cache number in `sw.js` when files are added or removed.
+A repository has one Pages site, published from `main`, so every push to this branch copies the app into the `v3/` folder on `main` (see `.github/workflows/publish-v3.yml`). Edit the app here, not in that folder. Bump the cache number in `sw.js` when files are added or removed.
 
-Progress and mascots are copied from version 1 the first time version 2 opens, then kept separately.
+Progress and mascots are copied from version 2 (or version 1) the first time version 3 opens, then kept separately.
 
 ### Design
 
-A stationery shop in daylight: neobrutalist outlines and hard shadows, 3D push buttons for answers and main actions, and full-width colour blocks joined by a ribbon that draws itself as you scroll.
+The Seoul subway at night: each unit is a line on the metro map, lessons are its stations, and a train draws the line as you scroll. Neobrutalist outlines and hard shadows on a dark ground, 3D push buttons for answers and main actions.
 
 - `data.js`, `numbers.js`: course content, unchanged from version 1
 - `app.js`: lessons, rewards and screens
-- `stickers.js`: the drawn stickers
+- `stickers.js`: the drawings, shown here as neon signs
 - `sound.js`: sound effects, synthesised in the browser
-- `fx.js`: confetti and page wipes
-- `fonts/`: Bagel Fat One and a renamed Pretendard (SIL Open Font License, see `fonts/LICENSE.txt`), cut down to the characters the app uses. New Korean text outside that set falls back to the device's font.
+- `fx.js`: sparks and train doors
+- `fonts/`: Black Han Sans, Galmuri 11 and a renamed Pretendard (SIL Open Font License, see `fonts/LICENSE.txt`), cut down to the characters the app uses. New Korean text outside that set falls back to the device's font.
 
 ### Default mascots
 
-Put a file named `fictional-mascots.json` next to `index.html` and the app uses it as its default mascots. It is the same format as Settings › Import mascot pack:
+There is no default file on this branch. Put a file named `fictional-mascots.json` next to `index.html` and the app uses it as its default mascots. It is the same format as Settings › Import mascot pack:
 
 ```json
 { "type": "kstudy-mascot-set", "mascots": [

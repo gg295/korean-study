@@ -1,13 +1,13 @@
 {
-  "name": "한국어 Study 2",
-  "short_name": "한국어 2",
+  "name": "한국어 Study 3",
+  "short_name": "한국어 3",
   "description": "Short Korean lessons: vocabulary, grammar and conversations.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#ff8fcb",
-  "theme_color": "#ff8fcb",
+  "background_color": "#0b0d14",
+  "theme_color": "#0b0d14",
   "icons": [
     {
       "src": "icon-192.png",

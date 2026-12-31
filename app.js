@@ -1,11 +1,11 @@
 {
 // ---------- storage ----------
-// Version 1 shares this site's browser storage, so version 2 uses its own names. On first run it copies version 1's data and never writes to it.
-const KEY = "kstudy2.v1", V1KEY = "kstudy.v1";
+// Versions 1 and 2 share this site's browser storage, so version 3 uses its own names. On first run it copies version 2's data (or version 1's) and never writes to it.
+const KEY = "kstudy3.v1", OLDKEYS = ["kstudy2.v1", "kstudy.v1"];
 const DEF = { xp: 0, streak: 0, lastDay: "", days: {}, done: {}, words: {}, stk: {}, blitz: 0, day: null,
   settings: { sound: true, auto: true, tap: false, rate: 0.9, goal: 30 } };
 let S;
-try { S = Object.assign(structuredClone(DEF), JSON.parse(localStorage.getItem(KEY) || localStorage.getItem(V1KEY) || "{}")); }
+try { S = Object.assign(structuredClone(DEF), JSON.parse(localStorage.getItem(KEY) || localStorage.getItem(OLDKEYS[0]) || localStorage.getItem(OLDKEYS[1]) || "{}")); }
 catch { S = structuredClone(DEF); }
 S.settings = Object.assign({}, DEF.settings, S.settings);
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} };
@@ -104,20 +104,22 @@ const idb = (() => {
   let dbp;
   const openDb = name => new Promise((res, rej) => { const r = indexedDB.open(name, 1); r.onupgradeneeded = () => r.result.createObjectStore("kv"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
   const run = (db, mode, fn) => new Promise((res, rej) => { const t = db.transaction("kv", mode), q = fn(t.objectStore("kv")); t.oncomplete = () => res(q?.result); t.onerror = t.onabort = () => rej(t.error); });
-  // First run only: copy mascots and background from version 1's database.
+  // First run only: copy mascots from version 2's database, or version 1's.
   const seed = async db => {
     if (await run(db, "readonly", st => st.get("seeded"))) return;
-    const old = await openDb("kstudy");
-    const mascots = await run(old, "readonly", st => st.get("mascots")), bg = await run(old, "readonly", st => st.get("bg"));
-    old.close();
-    await run(db, "readwrite", st => { if (mascots) st.put(mascots, "mascots"); if (bg) st.put(bg, "bg"); st.put(true, "seeded"); });
+    for (const name of ["kstudy2", "kstudy"]) {
+      const old = await openDb(name), get = k => run(old, "readonly", st => st.get(k));
+      const mascots = await get("mascots"), mine = await get("own"); old.close();
+      if (Array.isArray(mascots) && mascots.length) { await run(db, "readwrite", st => { st.put(mascots, "mascots"); if (mine) st.put(true, "own"); }); break; }
+    }
+    await run(db, "readwrite", st => st.put(true, "seeded"));
   };
-  const open = () => dbp || (dbp = openDb("kstudy2").then(async db => { try { await seed(db); } catch {} return db; }));
+  const open = () => dbp || (dbp = openDb("kstudy3").then(async db => { try { await seed(db); } catch {} return db; }));
   const tx = (mode, fn) => open().then(db => run(db, mode, fn));
   return { get: k => tx("readonly", st => st.get(k)), set: (k, v) => tx("readwrite", st => st.put(v, k)) };
 })();
 // A mascot pack file in the app's folder, in the same format as Settings › Import mascot pack, is the default for everyone.
-// Mascots imported or edited on the device ("own") win over it; ones copied from version 1 don't. Without the file, nothing changes.
+// Mascots imported or edited on the device ("own") win over it; ones copied from an earlier version don't. Without the file, nothing changes.
 const PACK_FILE = "fictional-mascots.json";
 let own = false, repoPack = [];
 const parsePack = d => (d?.type === "kstudy-mascot-set" ? (Array.isArray(d.mascots) ? d.mascots : []) : d?.type === "kstudy-mascot" ? [d] : []).map(normM);
@@ -159,7 +161,7 @@ const saveM = async () => {
   if (M === DRAWN && (M.happy.length + M.neutral.length + M.upset.length + M.body.length)) { MS.push(M); S.settings.mascot = String(MS.length - 1); save(); }
   try { await idb.set("mascots", MS); await idb.set("own", true); own = true; return true; } catch { return false; }
 };
-// Give a cutout a white sticker border, once per picture.
+// Give a cutout a bright border, once per picture.
 const cut = new Map();
 function outline(src) {
   if (cut.has(src)) return; cut.set(src, "");
@@ -168,7 +170,7 @@ function outline(src) {
     const h = Math.min(900, im.height), k = h / im.height, w = im.width * k, p = 14, c = document.createElement("canvas"), g = c.getContext("2d");
     c.width = w + p * 2; c.height = h + p;
     for (let i = 0; i < 28; i++) { const a = i / 28 * Math.PI * 2; g.drawImage(im, p + Math.cos(a) * 9, p + Math.sin(a) * 9, w, h); }
-    g.globalCompositeOperation = "source-in"; g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+    g.globalCompositeOperation = "source-in"; g.fillStyle = "#ffc800"; g.fillRect(0, 0, c.width, c.height);
     g.globalCompositeOperation = "source-over"; g.drawImage(im, p, p, w, h);
     c.toBlob(b => { if (!b) return; const u = URL.createObjectURL(b); cut.set(src, u); document.querySelectorAll("img[data-body]").forEach(i => { if (i.src === src) i.src = u; }); }, "image/webp", 0.9);
   };
@@ -341,7 +343,9 @@ function startNumbers(id) {
 let R = null; // running lesson
 window.kdebug = () => R;
 const L = $("#lesson");
-const FIELDS = [["#ffd23f", "#ff8fcb"], ["#7cc4ff", "#ffd23f"], ["#4fe0a4", "#b79bff"], ["#ff8fcb", "#ffd23f"], ["#b79bff", "#4fe0a4"], ["#ff8a4c", "#7cc4ff"]];
+const LINE = ["#4d8dff", "#a97bff", "#ff8b2b", "#b9e02c", "#ff4d94"]; // review line, then lines 5 to 8
+const LINENO = ["1", "5", "6", "7", "8"];
+const TRAIN = '<svg viewBox="0 0 92 40" class="train" aria-hidden="true"><path d="M4 4h66c12 0 18 12 20 26v4H4z" fill="#f4f1e8" stroke="#0b0d14" stroke-width="4" stroke-linejoin="round"/><path d="M4 24h85l1 6H4z" fill="var(--ln,#ffc800)"/><path d="M12 10h12v10H12zM30 10h12v10H30zM48 10h12v10H48zM66 10h5c5 0 8 5 10 10H66z" fill="#0b0d14"/><circle cx="20" cy="36" r="4" fill="#0b0d14"/><circle cx="72" cy="36" r="4" fill="#0b0d14"/><circle cx="85" cy="29" r="3" fill="#ffc800"/></svg>';
 let lastTap = { x: innerWidth / 2, y: innerHeight * 0.8 };
 addEventListener("pointerdown", e => { lastTap = { x: e.clientX, y: e.clientY }; }, true);
 
@@ -360,8 +364,8 @@ function startLesson(l, practice, custom) {
 }
 function openStage() {
   L.hidden = false; document.documentElement.classList.add("inlesson");
-  L.innerHTML = `<div class="fields"></div>
-  <div class="lhead"><button class="sq x" id="quit" aria-label="Quit">${CLOSE}</button><div class="prog"><i></i><span class="runner">${sticker(R.art)}</span></div><span class="cmb" id="cmb"></span></div>
+  L.innerHTML = `<div class="tunnel" aria-hidden="true">${Array.from({ length: 14 }, (_, i) => `<i style="--y:${(i * 37 + 6) % 96}%;--t:${(1.6 + (i * 7 % 10) / 5).toFixed(1)}s;--l:${60 + i * 43 % 170}px;--k:${LINE[i % 5]};animation-delay:-${(i * 0.37).toFixed(2)}s"></i>`).join("")}</div>
+  <div class="lhead"><button class="sq x" id="quit" aria-label="Quit">${CLOSE}</button><div class="prog"><i></i><u></u><u></u><u></u><u></u><span class="runner">${TRAIN}</span></div><span class="cmb" id="cmb"></span></div>
   <div class="stage"></div><div class="lfoot" id="foot"><div class="in"></div></div>`;
   $("#quit").onclick = () => quitLesson();
 }
@@ -374,14 +378,16 @@ function quitLesson(fromPop) {
 }
 addEventListener("popstate", () => { if (R) quitLesson(true); });
 
+ // the train runs faster as the combo grows, and lurches forward on every new question
 function field(i, instant) {
-  const box = L.querySelector(".fields"), [bg, acc] = FIELDS[i % FIELDS.length];
-  const f = document.createElement("i");
-  f.style.cssText = `background-color:${bg};--x:${lastTap.x}px;--y:${lastTap.y}px`;
-  if (!instant && !fx.calm()) f.className = "grow";
-  box.append(f); L.style.setProperty("--acc", acc); L.style.setProperty("--field", bg);
-  setTimeout(() => { while (box.children.length > 1 && box.lastElementChild !== box.firstElementChild && box.contains(f) && box.firstElementChild !== f) box.firstElementChild.remove(); }, instant ? 0 : 650);
+  L.style.setProperty("--acc", LINE[i % LINE.length]); L.style.setProperty("--ln", LINE[i % LINE.length]);
+  if (!instant) { speed(7); setTimeout(() => speed(), 420); } else speed();
 }
+function speed(boost = 1) {
+  const v = (0.5 + Math.min(R?.combo || 0, 12) * 0.22) * boost;
+  L.querySelectorAll(".tunnel i").forEach(x => x.getAnimations?.().forEach(a => { a.playbackRate = v; }));
+}
+const kmh = () => 40 + Math.min(R.combo, 16) * 10;
 function shell(body, foot) {
   const st = L.querySelector(".stage"), old = st.firstElementChild;
   if (old) { old.className = "lbody leave"; old.inert = true; old.querySelectorAll("[id]").forEach(x => x.removeAttribute("id")); setTimeout(() => old.remove(), 320); }
@@ -407,7 +413,7 @@ function renderStep(firstTime) {
   field(R.i, firstTime);
   const cont = push("Continue", 'id="go"', "hot");
   if (st.t === "teach") {
-    shell(`<div class="teach">${mascot("happy", "mid")}<div class="card flash"><span class="tag">New word</span><div class="syl" style="--n:${[...st.w.ko].length}">${tiles(st.w.ko)}</div><div class="en">${esc(st.w.en)}</div>
+    shell(`<div class="teach">${mascot("happy", "mid")}<div class="card flash"><div class="band"><span>이번 역</span><b>New word</b></div><div class="syl" style="--n:${[...st.w.ko].length}">${tiles(st.w.ko)}</div><div class="en">${esc(st.w.en)}</div>
       <div class="spks">${spkBtn(st.w.ko)}${spkBtn(st.w.ko, "slow")}</div></div></div>`, cont);
     wst(st.w.ko); save();
     [...st.w.ko].forEach((c, i) => c !== " " && setTimeout(() => R && R.steps[R.i] === st && snd.tile(i), 160 + i * 70));
@@ -595,14 +601,14 @@ function hitFx(el, ok, n = 26) {
   if (!ok) { buzz([50, 40, 50]); return; }
   buzz(R && R.combo >= 2 ? [20, 30, 40] : 25);
   const r = el.getBoundingClientRect();
-  fx.burst(r.left + r.width / 2, r.top + r.height / 2, { n: n + Math.min(R?.combo || 0, 10) * 3, chars: R?.combo >= 2 ? "ㅋㅎ짱♥" : "" });
+  fx.burst(r.left + r.width / 2, r.top + r.height / 2, { n: n + Math.min(R?.combo || 0, 10) * 3, up: R?.combo >= 2 });
 }
-const STREAKS = { 3: ["3 연속!", "Three in a row"], 5: ["5 연속! 대박!", "Unstoppable"], 7: ["7 연속! 와우!", "On fire"], 10: ["10 연속! 천재!", "Genius"], 15: ["15 연속! 전설!", "Legend"], 20: ["20 연속!", "Is this too easy?"] };
+const STREAKS = { 3: ["3 연속!", "Picking up speed"], 5: ["급행!", "5 in a row, express train"], 7: ["특급!", "7 in a row, limited express"], 10: ["10 연속! 천재!", "Skipping every stop"], 15: ["전설!", "15 in a row, legend"], 20: ["20 연속!", "Is this too easy?"] };
 function comboMeter(quiet) {
   const c = $("#cmb"), pr = L.querySelector(".prog");
   if (!c || !R) return;
   R.best = Math.max(R.best, R.combo); bump("combo", R.combo, true);
-  c.innerHTML = R.combo >= 2 ? `<small>combo</small>×${R.combo}` : "";
+  c.innerHTML = R.combo >= 2 ? `<b>${kmh()}</b><small>km/h ×${R.combo}</small>` : ""; if (!quiet) speed();
   c.classList.toggle("on", R.combo >= 2); pr?.classList.toggle("hot", R.combo >= 3);
   if (quiet) return;
   if (R.combo >= 2) { c.classList.remove("bump"); void c.offsetWidth; c.classList.add("bump"); }
@@ -685,7 +691,7 @@ let toastT;
 function toast(t) {
   setTimeout(() => {
     document.querySelector(".toast")?.remove(); clearTimeout(toastT);
-    const e = document.createElement("div"); e.className = "toast"; e.setAttribute("role", "status"); e.innerHTML = `${sticker("crown")}<span>${esc(t)}</span>`;
+    const e = document.createElement("div"); e.className = "toast"; e.setAttribute("role", "status"); e.innerHTML = `<i>알림</i><span>${esc(t)}</span>`;
     document.body.append(e); snd.sparkle(); toastT = setTimeout(() => e.remove(), 2600);
   }, 700);
 }
@@ -702,20 +708,27 @@ function drawSticker(unit, gold) {
   S.stk[s.id] = (S.stk[s.id] || 0) + 1; save();
   return s;
 }
-function packHTML(gold) { return `<div class="packwrap"><div class="burstbg"></div><button class="stk-pack ${gold ? "gold" : ""}" id="pack" aria-label="Open the sticker pack"><span class="top"></span><span class="bot"><b>스티커</b><small>${gold ? "Gold pack" : "Sticker pack"}</small></span></button><div class="won" id="won"></div></div>`; }
+// A sticker redrawn as a neon sign: dark glass, coloured tube.
+const neon = (id, cls = "") => `<svg viewBox="-4 -8 108 112" class="neon ${cls}" aria-hidden="true"><g stroke-width="4" stroke-linejoin="round" stroke-linecap="round" stroke="#fff">${stickerArt(id)
+  .replace(/fill="#141414" stroke="none"/g, 'fill="#fff" stroke="none"').replace(/fill="(#[0-9a-f]{3,6})" stroke="none"/gi, 'fill="$1" stroke="none"@')
+  .replace(/fill="(#[0-9a-f]{3,6})"(?! stroke="none"@)/gi, (m, c) => `fill="#0b0d14" stroke="${c === "#141414" ? "#8d93a8" : c}"`).replace(/@/g, "").replace(/stroke="(#\w+)"([^>]*) stroke="#141414"/g, 'stroke="$1"$2')}</g></svg>`;
+function packHTML(gold) {
+  const caps = Array.from({ length: 13 }, (_, i) => `<i style="--x:${8 + (i % 5) * 18 + (i / 5 | 0) * 6}%;--b:${4 + (i / 5 | 0) * 24}%;--k:${gold ? "#ffc800" : LINE[i % 5]};--r:${i * 47 % 360}deg"></i>`).join("");
+  return `<div class="packwrap"><div class="burstbg"></div><button class="stk-pack gacha ${gold ? "gold" : ""}" id="pack" aria-label="Turn the capsule machine"><span class="dome">${caps}</span><span class="mach"><b>뽑기</b><span class="knob"></span><span class="slot0"></span></span></button><div class="cap" style="--k:${gold ? "#ffc800" : LINE[Math.random() * 5 | 0]}"><i></i><i></i></div><div class="won" id="won"></div></div>`;
+}
 function bindPack(unit, gold, after) {
-  const p = $("#pack"); let open = false;
-  snd.rustle();
+  const p = $("#pack"), w = p.parentElement; let open = false;
   p.onclick = () => {
-    if (open) return; open = true; snd.tear(); p.classList.add("open"); buzz([20, 30, 60]);
-    const isNew = STICKERS.reduce((a, s) => a + (S.stk[s.id] ? 1 : 0), 0);
-    const s = drawSticker(unit, gold), fresh = STICKERS.reduce((a, x) => a + (S.stk[x.id] ? 1 : 0), 0) > isNew;
+    if (open) return; open = true; w.classList.add("turn"); snd.crank(); buzz([20, 60, 20, 60, 20]);
+    const n0 = STICKERS.filter(s => S.stk[s.id]).length, s = drawSticker(unit, gold), fresh = STICKERS.filter(x => S.stk[x.id]).length > n0;
+    setTimeout(() => { if (!w.isConnected) return; w.classList.add("drop"); snd.capsule(); }, 750);
     setTimeout(() => {
-      $("#won").innerHTML = `<div class="wonin ${s.rare ? "rare" : ""}">${sticker(s.id)}<span class="flag">${s.rare ? "Rare!" : fresh ? "New!" : "×" + S.stk[s.id]}</span></div><div class="wname"><b>${esc(s.ko)}</b><span>${esc(s.en)}</span></div>`;
-      p.parentElement.classList.add("shown"); s.rare ? (snd.level(), fx.rain()) : snd.sparkle();
-      const r = p.getBoundingClientRect(); fx.burst(r.left + r.width / 2, r.top + r.height / 2, { n: 46, power: 620 });
+      if (!w.isConnected) return;
+      $("#won").innerHTML = `<div class="wonin ${s.rare ? "rare" : ""}">${neon(s.id)}<span class="flag">${s.rare ? "Rare!" : fresh ? "New!" : "×" + S.stk[s.id]}</span></div><div class="wname"><b>${esc(s.ko)}</b><span>${esc(s.en)}</span></div>`;
+      w.classList.add("shown"); snd.neon(); s.rare ? (snd.level(), fx.rain()) : snd.sparkle(); buzz([30, 40, 80]);
+      const r = w.getBoundingClientRect(); fx.burst(r.left + r.width / 2, r.top + r.height / 2, { n: 50, power: 700 });
       speak(s.ko); after(s);
-    }, 320);
+    }, 1750);
   };
 }
 
@@ -733,19 +746,19 @@ const countTo = (el, n, pre = "", suf = "") => {
   requestAnimationFrame(f);
 };
 function endScreen({ title, sub, good, tiles: ts, up, unit, note }) {
-  field(good ? 0 : 1);
-  shell(`<div class="done"><div class="dtop"><div class="rays"></div>${good && bodyImg("dbody") || mascot(good ? "happy" : "upset", "huge pop")}</div><h1>${title}</h1><p class="note on">${sub}</p>${up ? `<div class="lvup">${sticker("crown")}<div><b>Level ${up}!</b><span>${rankOf(up)[0]} · ${rankOf(up)[1]}</span></div></div>` : ""}
-    <div class="cards">${ts.map(([n, l, pre = "", suf = ""], i) => `<div class="tile" style="--i:${i}"><b data-to="${n}" data-pre="${pre}" data-suf="${suf}">${pre}0${suf}</b><small>${l}</small></div>`).join("")}</div>
-    ${note ? `<p class="note on">${note}</p>` : ""}</div>`, push("Open sticker pack", 'id="go"', "hot"));
+  field(2);
+  shell(`<div class="done"><div class="dtop">${good && bodyImg("dbody") || (good ? drawnBody().replace("hbody", "dbody") : mascot("upset", "huge pop"))}</div><div class="ticket"><div class="tk-h"><span>한국어선</span><b>No. ${String(S.xp).padStart(5, "0")}</b></div><h1>${title}</h1><p class="note on">${sub}</p>
+    <div class="cards">${ts.map(([n, l, pre = "", suf = ""], i) => `<div class="tile" style="--i:${i}"><small>${l}</small><b data-to="${n}" data-pre="${pre}" data-suf="${suf}">${pre}0${suf}</b></div>`).join("")}</div>
+    ${note ? `<p class="note on">${note}</p>` : ""}${up ? `<div class="lvup"><b>Level ${up}!</b><span>${rankOf(up)[0]} · ${rankOf(up)[1]}</span></div>` : ""}<div class="barcode"></div>${good ? '<span class="stamp">도착</span>' : ""}</div></div>`, push("Get your capsule", 'id="go"', "hot"));
   L.querySelector(".prog").style.setProperty("--p", "100%");
-  if (good) { snd.fanfare(); fx.rain(); } else snd.wrong();
-  if (up) setTimeout(() => snd.level(), 1300);
-  L.querySelectorAll(".lbody.enter [data-to]").forEach((b, i) => setTimeout(() => countTo(b, +b.dataset.to, b.dataset.pre, b.dataset.suf), 350 + i * 220));
+  snd.print(); setTimeout(() => { if (good) { snd.stamp(); buzz(60); fx.rain(); snd.fanfare(); } else snd.wrong(); }, 850);
+  if (up) setTimeout(() => snd.level(), 1900);
+  L.querySelectorAll(".lbody.enter [data-to]").forEach((b, i) => setTimeout(() => countTo(b, +b.dataset.to, b.dataset.pre, b.dataset.suf), 700 + i * 200));
   $("#go").onclick = () => packScreen(unit, false);
 }
 function packScreen(unit, gold) {
   field(gold ? 0 : 4);
-  shell(`<div class="done"><h1>${gold ? "금 스티커!" : "선물이에요!"}</h1><p class="note on">${gold ? "All quests done. This pack always has something new, while there's something left to find." : "A gift for you. Tap the pack to open it."}</p>${packHTML(gold)}</div>`, push("Continue", 'id="go" disabled', "hot"));
+  shell(`<div class="done"><h1>${gold ? "황금 뽑기!" : "뽑기 시간!"}</h1><p class="note on">${gold ? "All quests done. This machine always gives something new, while there's something left to find." : "One free turn. Tap the machine."}</p>${packHTML(gold)}</div>`, push("Continue", 'id="go" disabled', "hot"));
   const g = $("#go"); L.querySelector(".prog").style.setProperty("--p", "100%");
   bindPack(unit, gold, () => { g.disabled = false; g.onclick = () => quitLesson(); });
 }
@@ -826,8 +839,6 @@ function startBlitz() {
 let tab = "learn";
 const ART = { r1: "flower", r2: "umbrella", r3: "book", r4: "pencil", u5a: "calendar", u5b: "clock", u5c: "cake", u5d: "bag", u5e: "popper", u6a: "kimbap", u6b: "strawberry", u6c: "coin", u6d: "crown", u6e: "ramen", u6f: "coffee", u7a: "sun", u7b: "maple", u7c: "snowman", u7d: "rain", u7e: "flower", u7f: "umbrella", u7g: "watermelon", u8a: "ball", u8b: "film", u8c: "game", u8d: "guitar", u8e: "bike" };
 const KIND = { vocab: "Words", grammar: "Grammar", dialog: "Talk" };
-const EDGE = ["M0 40V22Q25 0 50 22T100 22T150 22T200 22T250 22T300 22T350 22T400 22V40z", "M0 40V30L25 6 50 30 75 6 100 30 125 6 150 30 175 6 200 30 225 6 250 30 275 6 300 30 325 6 350 30 375 6 400 30V40z", "M0 40V28a25 22 0 0 1 50 0a25 22 0 0 1 50 0a25 22 0 0 1 50 0a25 22 0 0 1 50 0a25 22 0 0 1 50 0a25 22 0 0 1 50 0a25 22 0 0 1 50 0a25 22 0 0 1 50 0V40z", "M0 40V30H25V8H50V30H75V8H100V30H125V8H150V30H175V8H200V30H225V8H250V30H275V8H300V30H325V8H350V30H375V8H400V40z"];
-const edge = i => `<svg class="edge" viewBox="0 0 400 40" preserveAspectRatio="none" aria-hidden="true"><path d="${EDGE[i % EDGE.length]}"/><path class="ln" d="${EDGE[i % EDGE.length].replace(/^M0 40V/, "M0 ").replace(/V40z$/, "")}"/></svg>`;
 function header() {
   const t = S.days[today()] || 0;
   $("#streak b").textContent = S.streak; $("#xp b").textContent = t;
@@ -837,6 +848,7 @@ const nextLesson = () => LESSONS.find(l => !S.done[l.id] && l.unit.id === "u7") 
 function render(fromTab) {
   header();
   document.querySelectorAll("#tabs button").forEach(b => { const on = b.dataset.tab === tab; b.classList.toggle("on", on); on ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"); });
+  $("#tabs").style.setProperty("--i", ["learn", "practice", "stickers", "words", "settings"].indexOf(tab));
   const v = $("#view");
   v.innerHTML = { learn: learnView, practice: practiceView, stickers: stickersView, words: wordsView, settings: settingsView }[tab]();
   v.className = "v-" + tab + (fromTab ? " swap" : "");
@@ -844,40 +856,57 @@ function render(fromTab) {
   bind();
 }
 const word3d = (t, cls) => [...t].map((c, i) => c === " " ? '<span class="sp"></span>' : `<button class="hl" data-n="${i}" style="--i:${i}" tabindex="-1">${c}</button>`).join("");
+// the city behind the hero: layers of buildings, the tower on the hill, and a bridge with a train on it
+function city(seed, w, base, lo, hi, fill, lit) {
+  let x = -10, h = seed, out = "", win = ""; const rnd = () => (h = (h * 16807) % 2147483647) / 2147483647;
+  while (x < w) { const bw = 26 + rnd() * 44, bh = lo + rnd() * (hi - lo); out += `M${x | 0} ${base}v${-bh | 0}h${bw | 0}v${bh | 0}z`;
+    if (lit) for (let yy = base - bh + 9; yy < base - 8; yy += 13) for (let xx = x + 6; xx < x + bw - 9; xx += 11) if (rnd() < 0.34) win += `<rect x="${xx | 0}" y="${yy | 0}" width="5" height="6" ${rnd() < 0.12 ? `class="tw" style="animation-delay:-${(rnd() * 6).toFixed(1)}s"` : ""}/>`;
+    x += bw + rnd() * 6; }
+  return `<path d="${out}" fill="${fill}"/><g fill="${lit || ""}">${win}</g>`;
+}
+const cityScene = () => `<div class="sky" aria-hidden="true"><i class="moon"></i>
+  <svg class="lay l1" data-par="0.12" viewBox="0 0 900 300" preserveAspectRatio="xMidYMax slice"><path d="M250 300c60-90 140-130 220-130s170 50 230 130z" fill="#1b1f3d"/><path d="M462 172h16l-3-62h-10zM454 104h32l-5-16h-22zM467 88h6V40h-6z" fill="#262b52"/><circle cx="470" cy="38" r="4" fill="#ff4d94" class="tw"/>${city(11, 900, 300, 40, 120, "#1f2445", "#ffc80066")}</svg>
+  <svg class="lay l2" data-par="0.05" viewBox="0 0 900 300" preserveAspectRatio="xMidYMax slice">${city(77, 900, 300, 70, 210, "#14172e", "#ffd86b")}</svg>
+  <div class="bridge"><span class="run">${[1, 2, 3, 4].map(() => '<b><u></u><u></u><u></u><u></u></b>').join("")}</span></div></div>`;
+const led = html => `<div class="led"><div class="ledt"><div>${html}</div><div aria-hidden="true">${html}</div></div></div>`;
 function learnView() {
   const t = S.days[today()] || 0, g = S.settings.goal, nl = nextLesson(), lv = levelOf(S.xp), D = day();
   const greet = t >= g ? ["오늘 목표 달성! 대박!", "Daily goal done!", "happy"] : t ? ["조금만 더! 화이팅!", "A little more, you can do it!", "happy"] : ["오늘도 공부해요!", "Let's study today!", "neutral"];
-  const qLeft = questsLeft(), got = STICKERS.filter(s => S.stk[s.id]).length;
-  const mq = COURSE.flatMap(u => ALLWORDS.filter(w => w.lesson.unit === u && w.ko.length > 1 && w.ko.length < 7).slice(0, 6));
-  const cur = lv - 0, span = levelAt(lv + 1) - levelAt(lv), into = S.xp - levelAt(lv);
-  return `<section class="hero"><div class="sun" aria-hidden="true"></div>
-    <div class="hcopy"><h1 aria-label="오늘도 한국어! Korean, again today"><span>${word3d("오늘도")}</span><span>${word3d("한국어!")}</span></h1>
-      <div class="says"><small>${esc(M.name)}</small><b>${greet[0]}</b><span>${greet[1]}</span></div></div>
+  const qLeft = questsLeft(), got = STICKERS.filter(s => S.stk[s.id]).length, met = ALLWORDS.filter(w => S.words[w.ko]).length;
+  const mq = COURSE.flatMap(u => ALLWORDS.filter(w => w.lesson.unit === u && w.ko.length > 1 && w.ko.length < 7).slice(4, 9));
+  const span = levelAt(lv + 1) - levelAt(lv), into = S.xp - levelAt(lv);
+  const stop = nl ? esc(nl.title) : "Practice";
+  return `<section class="hero">${cityScene()}
+    ${led(`<em>이번 열차</em> ${stop} <em>행</em> · 잠시 후 도착합니다 · <em>오늘</em> ${t}/${g} XP · `)}
+    <h1 aria-label="다음 역은 한국어. The next stop is Korean."><span>${word3d("다음 역은")}</span><span>${word3d("한국어")}</span></h1><p class="hsub">The next stop is Korean.</p>
     <div class="hmas" id="hmas">${bodyImg("hbody") || drawnBody()}</div>
-    <div class="hcta">${nl ? `<div class="up"><span>${S.done[nl.id] ? "Again" : "Next up"}</span><b>${esc(nl.title)}</b><i>${sticker(ART[nl.id] || "pencil")}</i></div>${push("Start lesson", `data-l="${nl.id}"`, "hot xl")}` : `<div class="up"><span>All lessons done</span><b>Keep them fresh</b><i>${sticker("crown")}</i></div>${push("Practice", 'data-go="practice"', "hot xl")}`}</div>
+    <div class="says"><small>${esc(M.name)}</small><b>${greet[0]}</b><span>${greet[1]}</span></div>
+    <div class="platform"><div class="tactile"></div><div class="hcta">${nl ? push(`<span class="go1">Board now</span><span class="go2">${stop}</span>`, `data-l="${nl.id}"`, "hot xl") : push('<span class="go1">Board now</span><span class="go2">Practice</span>', 'data-go="practice"', "hot xl")}</div></div>
   </section>
-  <div class="marq"><div class="track">${[0, 1].map(k => `<div ${k ? 'aria-hidden="true"' : ""}>${mq.map((w, i) => `<button data-say="${esc(w.ko)}" ${k ? 'tabindex="-1"' : ""}>${esc(w.ko)}<i>${esc(w.en)}</i></button>`).join("")}</div>`).join("")}</div></div>
-  <section class="nums"><h2>Your numbers<br>so far.</h2>
-    <div class="ngrid">
-      <div class="num c1 rv"><b data-count="${S.streak}">0</b><span>${S.streak === 1 ? "day" : "days"} in a row</span>${weekRow()}</div>
-      <div class="num c2 rv"><b data-count="${lv}">0</b><span>Level · ${rankOf(lv)[0]} ${rankOf(lv)[1]}</span><div class="bar"><i style="--w:${Math.round(100 * into / span)}%"></i></div><em>${span - into} XP to level ${lv + 1}</em></div>
-      <div class="num c3 rv"><b data-count="${ALLWORDS.filter(w => S.words[w.ko]).length}">0</b><span>of ${ALLWORDS.length} words met</span></div>
-      <button class="num c4 rv" data-go="stickers"><b data-count="${got}">0</b><span>of ${STICKERS.length} stickers</span><i class="fan">${["tiger", "ramen", "sun"].map(s => sticker(s)).join("")}</i></button>
-      <div class="quests rv"><div class="qh"><h3>Today's quests</h3><small>${t} / ${g} XP today</small></div><div class="bar goalbar"><i style="--w:${Math.min(100, 100 * t / g)}%"></i></div>
-        <ul>${D.ids.map(q => { const [k, n, txt] = QUESTS[q], v = Math.min(n, D.n[k] || 0); return `<li class="${v >= n ? "ok" : ""}"><span class="ck">${v >= n ? "✓" : ""}</span>${txt}<em>${v}/${n}</em></li>`; }).join("")}</ul>
-        ${D.gold ? '<p class="note">Gold pack opened. New quests tomorrow.</p>' : push(qLeft ? `Gold pack: ${qLeft} to go` : "Open your gold pack", `id="gold" ${qLeft ? "disabled" : ""}`, "gold")}</div>
-    </div></section>
-  ${COURSE.map((u, ui) => { const done = u.lessons.filter(l => S.done[l.id]).length, [no, name] = u.title.includes("·") ? u.title.split("·") : u.title.split(":");
-    return `<section class="unit f${ui % 5}" id="${u.id}">${edge(ui)}<svg class="rib" aria-hidden="true"></svg>
-    <div class="uh"><div class="ucard rv"><span class="tag">${esc(no.trim())}</span><h2>${esc((name || "").trim().replace(/^./, c => c.toUpperCase()))}</h2><p class="uko">${esc(u.ko)}</p><p>${esc(u.desc)}</p><div class="bar"><i style="--w:${100 * done / u.lessons.length}%"></i></div><small>${done} of ${u.lessons.length} done</small></div></div>
-    <div class="path">${u.lessons.map((l, i) => { const n = S.done[l.id] || 0;
-      return `<div class="node n${i % 6} ${n ? "done" : ""} ${l === nl ? "next" : ""}">${l === nl ? '<span class="here">여기!</span>' : ""}${push(sticker(ART[l.id] || "pencil"), `data-l="${l.id}" aria-label="${esc(l.title)}"`, "disc")}<span class="lbl"><small>${KIND[l.type]}${n ? ` · done ${n}×` : ""}</small>${esc(l.title)}</span></div>`; }).join("")}</div>
-    ${decos(u.id)}</section>`; }).join("")}
-  <footer class="bye">${edge(0)}<p>That's the whole book so far.</p><button class="top flat" id="totop">Back to the top</button><h2 aria-label="또 만나요! See you again">${word3d("또 만나요!")}</h2><svg class="squig" viewBox="0 0 400 24" preserveAspectRatio="none" aria-hidden="true"><path d="M4 14Q24-4 44 14T84 14T124 14T164 14T204 14T244 14T284 14T324 14T364 14T396 14"/></svg></footer>`;
+  <section class="pass"><div class="passin"><h2 class="rv">Tap in.</h2>
+    <div class="cardwrap rv"><button class="tcard" id="tcard" aria-label="Your travel card, level ${lv}"><span class="holo"></span><span class="tc1"><b>한국어 카드</b><i class="chip"></i></span>
+      <span class="tc2"><b>Lv. ${lv}</b><span>${rankOf(lv)[0]} · ${rankOf(lv)[1]}</span></span>
+      <span class="bar"><i style="--w:${Math.round(100 * into / span)}%"></i></span><span class="tc3"><span>${S.xp} XP</span><span>${span - into} to level ${lv + 1}</span></span></button><span class="beep" id="beep">삑!</span></div>
+    <div class="gates rv"><div><b data-count="${S.streak}">0</b><span>${S.streak === 1 ? "day" : "days"} in a row</span></div><div><b data-count="${met}">0</b><span>of ${ALLWORDS.length} words met</span></div><button data-go="stickers"><b data-count="${got}">0</b><span>of ${STICKERS.length} neon signs</span></button>${weekRow()}</div>
+    <div class="quests rv"><div class="qh"><h3>오늘의 임무</h3><span>Today's quests</span></div><ul>${D.ids.map(q => { const [k, n, txt] = QUESTS[q], v = Math.min(n, D.n[k] || 0); return `<li class="${v >= n ? "ok" : ""}"><span>${txt}</span><b>${v}/${n}</b><em>${v >= n ? "도착" : v ? "운행 중" : "대기"}</em></li>`; }).join("")}</ul>
+      ${D.gold ? '<p class="note">Golden capsule opened. New quests tomorrow.</p>' : push(qLeft ? `Golden capsule: ${qLeft} to go` : "Open the golden capsule", `id="gold" ${qLeft ? "disabled" : ""}`, "gold")}</div></div></section>
+  <div class="marq">${led(mq.map((w, i) => `<button data-say="${esc(w.ko)}" class="k${i % 3}">${esc(w.ko)} <i>${esc(w.en)}</i></button>`).join(""))}</div>
+  ${COURSE.map((u, ui) => { const done = u.lessons.filter(l => S.done[l.id]).length, no = LINENO[ui], name = u.title.split(/[·:]/).pop().trim().replace(/^./, c => c.toUpperCase());
+    return `<section class="unit" id="${u.id}" style="--ln:${LINE[ui]}"><svg class="rib" aria-hidden="true"></svg>
+    <div class="lhd"><span class="no">${no}</span><div><h2>${esc(ui ? name : "Units 1–4 review")}</h2><p><b>${esc(u.ko)}</b> ${esc(u.desc)}</p></div><span class="ct">${done}/${u.lessons.length}</span></div>
+    <div class="path">${u.lessons.map((l, i) => { const n = S.done[l.id] || 0, nx = l === nl;
+      return `<div class="stn s${i % 4} ${n ? "done" : ""} ${nx ? "next" : ""}"><span class="dot">${n ? "✓" : ""}</span>${nx ? '<span class="here">이번 역</span>' : ""}${push(`<span class="code">${no}${String(i + 1).padStart(2, "0")}</span><span class="nm"><b>${esc(l.title)}</b><small>${KIND[l.type]}${n ? ` · ridden ${n}×` : ""}</small></span><i class="ar">${neon(ART[l.id] || "pencil")}</i>`, `data-l="${l.id}"`, "plate")}</div>`; }).join("")}</div>
+    ${decos(u.id)}${ui < COURSE.length - 1 ? `<div class="xfer" style="--l2:${LINE[ui + 1]}"><i></i><span>환승 <small>Change to line ${LINENO[ui + 1]}</small></span><i></i></div>` : `<div class="xfer end"><i></i><span>종착역 <small>End of the line</small></span></div>`}</section>`; }).join("")}
+  <footer class="bye"><i class="dawn"></i><svg class="lay" viewBox="0 0 900 300" preserveAspectRatio="xMidYMax slice" aria-hidden="true">${city(5, 900, 300, 50, 150, "#7a2c55", "")}${city(23, 900, 300, 20, 90, "#2a1430", "#ffd86b")}</svg><p>You rode all night. The first train is here.</p><h2 aria-label="첫차에서 또 만나요! See you on the first train"><span>첫차에서</span><span>또 만나요!</span></h2><button class="top flat" id="totop">Ride back to the top</button></footer>`;
 }
 function decos(uid) {
-  const list = STICKERS.filter(s => s.unit === uid);
-  return list.map((s, i) => `<button class="deco d${i}" data-deco="${s.id}" data-par="${[0.08, -0.06, 0.12, -0.1, 0.05, -0.08][i]}" aria-label="${esc(s.ko)}, ${esc(s.en)}">${sticker(s.id)}<span>${esc(s.ko)}</span></button>`).join("");
+  return STICKERS.filter(s => s.unit === uid).slice(0, 5).map((s, i) => `<button class="deco d${i}" data-deco="${s.id}" data-par="${[0.08, -0.06, 0.1, -0.09, 0.05][i]}" aria-label="${esc(s.ko)}, ${esc(s.en)}">${neon(s.id)}<span>${esc(s.ko)}</span></button>`).join("");
+}
+function bindCard() {
+  const c = $("#tcard"); if (!c) return;
+  const tilt = e => { const r = c.getBoundingClientRect(), x = (e.clientX - r.left) / r.width - 0.5, y = (e.clientY - r.top) / r.height - 0.5; c.style.setProperty("--rx", (-y * 16).toFixed(1) + "deg"); c.style.setProperty("--ry", (x * 22).toFixed(1) + "deg"); c.style.setProperty("--hx", (50 + x * 90).toFixed(0) + "%"); };
+  if (!fx.calm()) { c.onpointermove = tilt; c.onpointerleave = () => { c.style.setProperty("--rx", "0deg"); c.style.setProperty("--ry", "0deg"); }; }
+  c.onclick = () => { snd.card(); buzz(20); const b = $("#beep"); b.classList.remove("on"); void b.offsetWidth; b.classList.add("on"); const r = c.getBoundingClientRect(); fx.burst(r.left + r.width / 2, r.top + r.height / 2, { n: 20 }); };
 }
 function weekRow() {
   const d = new Date(), out = [];
@@ -889,17 +918,17 @@ function practiceView() {
   const due = seen.filter(w => wst(w.ko).due <= Date.now()).length;
   const strong = seen.filter(w => wst(w.ko).s >= 4).length;
   return `<div class="page wide"><h1 class="ph">연습<small>Practice</small></h1>
-    <div class="modes"><div class="mode m1 rv">${sticker("book")}<h2>Smart review</h2><p>${seen.length < 8 ? "You haven't met many words yet, so this uses Unit 7 words." : "Your weakest and most overdue words come first."}</p>
+    <div class="modes"><div class="mode m1 rv"><h2>Local train</h2><p>${seen.length < 8 ? "You haven't met many words yet, so this uses Unit 7 words." : "A calm review. Your weakest and most overdue words come first."}</p>
       <div class="trio"><span><b>${seen.length}</b>met</span><span><b>${due}</b>due now</span><span><b>${strong}</b>strong</span></div>${push("Start review", 'id="prac"', "hot")}</div>
-    <div class="mode m2 rv">${sticker("clock")}<h2>Lightning</h2><p>45 seconds, two choices. How many can you get?</p><div class="trio"><span><b>${S.blitz || 0}</b>your record</span></div>${push("Go!", 'id="blitz"', "yolk")}</div></div>
+    <div class="mode m2 rv"><h2>Lightning express</h2><p>45 seconds, two choices. How many can you get?</p><div class="trio"><span><b>${S.blitz || 0}</b>your record</span></div>${push("Go!", 'id="blitz"', "pinkb")}</div></div>
     ${NUMSETS.map((g, gi) => `<h2 class="numh">${esc(g.group)}</h2><div class="numgrid">${g.sets.map((s, i) => `<button class="numbtn g${gi} rv" data-num="${s.id}"><span class="n">${i + 1}</span><span>${esc(s.title)}</span>${S.done[s.id] ? `<small>done ${S.done[s.id]}×</small>` : ""}</button>`).join("")}</div>`).join("")}
     <p class="note">Number rounds have new questions every time.</p></div>`;
 }
 function stickersView() {
   const got = STICKERS.filter(s => S.stk[s.id]).length;
-  const groups = [...COURSE.map(u => [u.id, u.title.split(/[·:]/).pop().trim().replace(/^./, c => c.toUpperCase())]), ["★", "Rare finds"]];
-  return `<div class="page wide"><h1 class="ph">스티커북<small>Sticker book</small></h1><p class="lead">${got} of ${STICKERS.length} found. You get a pack after every lesson. Tap a sticker to hear its name.</p>
-    ${groups.map(([id, name]) => `<h2 class="numh">${esc(name)}</h2><div class="album ${id === "★" ? "rare" : ""}">${STICKERS.filter(s => s.unit === id).map((s, i) => S.stk[s.id] ? `<button class="slot got rv" data-stk="${s.id}" style="--i:${i}">${sticker(s.id)}<b>${esc(s.ko)}</b><small>${esc(s.en)}</small>${S.stk[s.id] > 1 ? `<em>×${S.stk[s.id]}</em>` : ""}</button>` : `<div class="slot rv" style="--i:${i}">${sticker(s.id)}<b>?</b><small>not found yet</small></div>`).join("")}</div>`).join("")}</div>`;
+  const groups = [...COURSE.map((u, i) => [u.id, u.title.split(/[·:]/).pop().trim().replace(/^./, c => c.toUpperCase()), LINE[i]]), ["★", "Rare signs", "#ffc800"]];
+  return `<div class="page wide"><h1 class="ph">네온 거리<small>Neon street</small></h1><p class="lead">${got} of ${STICKERS.length} signs lit. You win a capsule after every lesson. Tap a sign to hear its name.</p>
+    ${groups.map(([id, name, c]) => `<h2 class="numh" style="--ln:${c}">${esc(name)}</h2><div class="album">${STICKERS.filter(s => s.unit === id).map((s, i) => S.stk[s.id] ? `<button class="slot got rv" data-stk="${s.id}" style="--i:${i};--ln:${c}">${neon(s.id)}<b>${esc(s.ko)}</b><small>${esc(s.en)}</small>${S.stk[s.id] > 1 ? `<em>×${S.stk[s.id]}</em>` : ""}</button>` : `<div class="slot rv" style="--i:${i}">${neon(s.id)}<b>?</b><small>switched off</small></div>`).join("")}</div>`).join("")}</div>`;
 }
 function wordsView() {
   return `<div class="page wide"><h1 class="ph">단어장<small>Words</small></h1><p class="lead">${ALLWORDS.length} words. Tap one to hear it.</p>
@@ -948,58 +977,54 @@ function settingsView() {
 }
 function goTab(t) { if (t === tab) { scrollTo({ top: 0, behavior: "smooth" }); return; } tab = t; snd.whoosh(); render(true); scrollTo(0, 0); }
 
-// ---------- the ribbon: one long path that draws itself down the page ----------
+// ---------- the line: it draws itself down the page with a train at the front ----------
 let ribs = [], ribRaf = 0;
-function buildRibbons() {
+function buildLines() {
   ribs = [];
   document.querySelectorAll(".unit").forEach(sec => {
-    const svg = sec.querySelector(".rib"), W = sec.clientWidth, H = sec.offsetHeight, o = sec.getBoundingClientRect();
-    const pts = [...sec.querySelectorAll(".disc")].map(d => { const p = d.parentElement; return [p.offsetLeft + p.parentElement.offsetLeft + p.offsetWidth / 2, p.offsetTop + p.parentElement.offsetTop + d.offsetTop + d.offsetHeight / 2]; });
-    const edgeX = W * 0.84, n = pts.length, last = pts[n - 1];
-    let d = `M${edgeX} 0C${edgeX} ${pts[0][1] * 0.5} ${pts[0][0]} ${pts[0][1] * 0.6} ${pts[0][0]} ${pts[0][1]}`;
-    for (let i = 1; i < n; i++) { const [x0, y0] = pts[i - 1], [x1, y1] = pts[i], m = (y1 - y0) * 0.6; d += `C${x0} ${y0 + m} ${x1} ${y1 - m} ${x1} ${y1}`; }
-    // a loop on the way out, drawn in two halves so the second half passes over the first
-    const r = Math.min(62, W * 0.13), s = last[0] <= W / 2 ? 1 : -1, cy = H - 40 - r * 1.7, cx = Math.min(W - r - 40, Math.max(r + 40, last[0] + s * W * 0.2)), k = r * 0.5523;
-    d += `C${last[0]} ${last[1] + (cy + r - last[1]) * 0.8} ${cx - s * r * 1.6} ${cy + r} ${cx} ${cy + r}C${cx + s * k} ${cy + r} ${cx + s * r} ${cy + k} ${cx + s * r} ${cy}C${cx + s * r} ${cy - k} ${cx + s * k} ${cy - r} ${cx} ${cy - r}`;
-    const d2 = `M${cx} ${cy - r}C${cx - s * k} ${cy - r} ${cx - s * r} ${cy - k} ${cx - s * r} ${cy}C${cx - s * r} ${cy + r * 1.7} ${edgeX} ${H - r} ${edgeX} ${H + 30}`;
+    const svg = sec.querySelector(".rib"), W = sec.clientWidth, H = sec.offsetHeight, wide = innerWidth >= 860;
+    const pts = [...sec.querySelectorAll(".dot")].map(d => { let x = d.offsetWidth / 2, y = d.offsetHeight / 2, e = d; while (e && e !== sec) { x += e.offsetLeft; y += e.offsetTop; e = e.offsetParent; } return [x, y]; });
+    const x0 = wide ? W * 0.5 : 47;
+    // metro-map geometry: straight down, one 45° jog between stations
+    let d = `M${x0} 0`, px = x0, py = 0; const all = [...pts, [x0, H]];
+    for (const [x, y] of all) { const dx = Math.abs(x - px), mid = (py + y) / 2; if (dx > 1) { const a = Math.max(py + 4, mid - dx / 2), b = Math.min(y - 2, mid + dx / 2); d += `L${px} ${a}L${x} ${b}`; } d += `L${x} ${y}`; px = x; py = y; }
     svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.style.height = H + "px";
-    svg.innerHTML = `<path class="gh" d="${d}"/><path class="gh" d="${d2}"/>` + [d, d2].map(x => `<path class="ro" d="${x}"/><path class="ri" d="${x}"/><path class="rl" d="${x}"/>`).join("") ;
-    let tip = sec.querySelector(".nib"); if (!tip) { tip = document.createElement("span"); tip.className = "nib"; tip.innerHTML = sticker("pencil"); sec.append(tip); }
-    const ps = [...svg.querySelectorAll("path:not(.gh)")].slice(0, 6), parts = [];
-    for (let i = 0; i < 2; i++) { const g = ps.slice(i * 3, i * 3 + 3), len = g[0].getTotalLength(); g.slice(0, 2).forEach(p => { p.style.strokeDasharray = `${len} ${len + 50}`; }); parts.push({ g, len }); }
-    const total = parts[0].len + parts[1].len, at = l => l <= parts[0].len ? parts[0].g[0].getPointAtLength(l) : parts[1].g[0].getPointAtLength(l - parts[0].len);
-    const tab_ = []; let my = -1e9; for (let i = 0; i <= 90; i++) { my = Math.max(my, at(total * i / 90).y); tab_.push(my); }
-    ribs.push({ sec, svg, parts, total, at, tab: tab_, H, cur: 0, tip });
+    svg.innerHTML = `<path class="gh" d="${d}"/><path class="ro" d="${d}"/><path class="ri" d="${d}"/>`;
+    const ps = [svg.children[1], svg.children[2]], total = ps[0].getTotalLength(); ps.forEach(p => { p.style.strokeDasharray = `${total} ${total + 60}`; });
+    const tab_ = []; for (let i = 0; i <= 120; i++) tab_.push(ps[0].getPointAtLength(total * i / 120).y);
+    let tip = sec.querySelector(".nib"); if (!tip) { tip = document.createElement("span"); tip.className = "nib"; tip.innerHTML = TRAIN; sec.append(tip); }
+    const st = [...sec.querySelectorAll(".stn")];
+    ribs.push({ sec, path: ps[0], ps, total, tab: tab_, H, cur: 0, tip, st, ys: pts.map(p => p[1]) });
   });
-  drawRibs(true);
+  drawLines(true);
 }
-function drawRibs(now) {
+function drawLines(now) {
   ribRaf = 0; let more = false; const vh = innerHeight;
   if (tab !== "learn" || (R && !L.hidden)) return;
   const calm = fx.calm();
   for (const q of ribs) {
     const top = q.sec.getBoundingClientRect().top; if (top > vh * 1.2 || top + q.H < -vh * 0.4) continue;
-    const y = vh * 0.72 - top; let i = q.tab.findIndex(v => v >= y); if (i < 0) i = 90;
-    let to = i <= 0 ? 0 : Math.min(q.total, q.total * (i - 1 + Math.min(1, (y - q.tab[i - 1]) / Math.max(1, q.tab[i] - q.tab[i - 1]))) / 90);
-    if (y >= q.H) to = q.total; if (y <= 0) to = 0; if (calm) to = q.total;
-    q.cur = now || calm ? to : q.cur + (to - q.cur) * 0.16; if (Math.abs(to - q.cur) > 0.6) more = true; else q.cur = to;
-    let l = q.cur;
-    for (const p of q.parts) { const a = Math.max(0, Math.min(p.len, l)); p.g[0].style.strokeDashoffset = p.g[1].style.strokeDashoffset = p.len - a; p.g[0].style.opacity = p.g[1].style.opacity = a > 0.5 ? 1 : 0; p.g[2].style.opacity = a >= p.len - 1 ? 1 : 0; l -= p.len; }
-    const on = q.cur > 2 && q.cur < q.total - 2 && !calm; q.tip.style.opacity = on ? 1 : 0;
-    if (on) { const pt = q.at(q.cur); q.tip.style.transform = `translate(${pt.x - 9}px,${pt.y - 62}px)`; }
+    const y = vh * 0.66 - top; let i = q.tab.findIndex(v => v >= y); if (i < 0) i = 120;
+    let to = i <= 0 ? 0 : q.total * (i - 1 + Math.min(1, (y - q.tab[i - 1]) / Math.max(1, q.tab[i] - q.tab[i - 1]))) / 120;
+    if (y >= q.H || calm) to = q.total; else if (y <= 0) to = 0;
+    q.cur = now || calm ? to : q.cur + (to - q.cur) * 0.14; if (Math.abs(to - q.cur) > 0.6) more = true; else q.cur = to;
+    q.ps.forEach(p => { p.style.strokeDashoffset = q.total - q.cur; p.style.opacity = q.cur > 0.5 ? 1 : 0; });
+    const pt = q.path.getPointAtLength(q.cur), on = q.cur > 2 && q.cur < q.total - 2 && !calm; q.tip.style.opacity = on ? 1 : 0;
+    q.st.forEach((s, k) => s.classList.toggle("hit", pt.y >= q.ys[k] - 4));
+    if (on) { const p2 = q.path.getPointAtLength(Math.max(0, q.cur - 6)), a = Math.atan2(pt.y - p2.y, pt.x - p2.x) * 180 / Math.PI; q.tip.style.transform = `translate(${pt.x - 37}px,${pt.y - 16}px) rotate(${a.toFixed(1)}deg)`; }
   }
-  if (!calm) { const ds = document.querySelectorAll(".deco"); ds.forEach(d => { const r = d.parentElement.getBoundingClientRect(); if (r.top < vh && r.bottom > 0) d.style.setProperty("--py", ((r.top + r.height / 2 - vh / 2) * +d.dataset.par).toFixed(1) + "px"); }); }
-  if (more) ribRaf = requestAnimationFrame(() => drawRibs());
+  if (!calm) document.querySelectorAll("[data-par]").forEach(d => { const r = d.parentElement.getBoundingClientRect(); if (r.top < vh && r.bottom > 0) d.style.setProperty("--py", (d.classList.contains("lay") ? scrollY * +d.dataset.par * 2 : (r.top + r.height / 2 - vh / 2) * +d.dataset.par).toFixed(1) + "px"); });
+  if (more) ribRaf = requestAnimationFrame(() => drawLines());
 }
-const askRibs = () => { if (!ribRaf) ribRaf = requestAnimationFrame(() => drawRibs()); };
-addEventListener("scroll", askRibs, { passive: true });
-let rsT; addEventListener("resize", () => { clearTimeout(rsT); rsT = setTimeout(() => { if (tab === "learn" && L.hidden) buildRibbons(); }, 150); });
-document.fonts?.ready.then(() => { if (tab === "learn" && L.hidden) buildRibbons(); });
+const askLines = () => { if (!ribRaf) ribRaf = requestAnimationFrame(() => drawLines()); };
+addEventListener("scroll", askLines, { passive: true });
+let rsT; addEventListener("resize", () => { clearTimeout(rsT); rsT = setTimeout(() => { if (tab === "learn" && L.hidden) buildLines(); }, 150); });
+document.fonts?.ready.then(() => { if (tab === "learn" && L.hidden) buildLines(); });
 
 let io;
 function reveal() {
   io?.disconnect();
-  const els = document.querySelectorAll(".rv,.node,[data-count]");
+  const els = document.querySelectorAll(".rv,.stn,[data-count]");
   if (fx.calm() || !("IntersectionObserver" in window)) { els.forEach(e => { e.classList.add("in"); if (e.dataset.count) e.textContent = e.dataset.count; }); return; }
   io = new IntersectionObserver(es => es.forEach(e => { if (!e.isIntersecting) return; io.unobserve(e.target); e.target.classList.add("in"); if (e.target.dataset.count) countQuiet(e.target); }), { threshold: 0.2 });
   els.forEach(e => io.observe(e));
@@ -1012,13 +1037,14 @@ function bind() {
   on("[data-say]", b => { speak(b.dataset.say); wave(b); });
   on("[data-num]", b => startNumbers(b.dataset.num));
   on("[data-go]", b => goTab(b.dataset.go));
-  on(".hl", b => { snd.note(+b.dataset.n); b.classList.remove("bop"); void b.offsetWidth; b.classList.add("bop"); });
-  on("[data-deco]", b => { const s = STICKERS.find(x => x.id === b.dataset.deco); snd.boing(); speak(s.ko); b.classList.remove("bop"); void b.offsetWidth; b.classList.add("bop"); });
-  on("[data-stk]", b => { const s = STICKERS.find(x => x.id === b.dataset.stk); snd.boing(); speak(s.ko); b.classList.remove("bop"); void b.offsetWidth; b.classList.add("bop"); });
+  on(".hl", b => { snd.note(+b.dataset.n); b.classList.remove("flap"); void b.offsetWidth; b.classList.add("flap"); });
+  on("[data-deco]", b => { const s = STICKERS.find(x => x.id === b.dataset.deco); snd.neon(); speak(s.ko); b.classList.remove("zap"); void b.offsetWidth; b.classList.add("zap"); });
+  on("[data-stk]", b => { const s = STICKERS.find(x => x.id === b.dataset.stk); snd.neon(); speak(s.ko); b.classList.remove("zap"); void b.offsetWidth; b.classList.add("zap"); });
+  bindCard();
   on("#prac", () => startLesson(null, true)); on("#blitz", startBlitz); on("#gold", openGold);
   on("#totop", () => scrollTo({ top: 0, behavior: fx.calm() ? "auto" : "smooth" }));
-  const hm = $("#hmas"); if (hm) hm.onclick = () => { snd.boing(); hm.classList.remove("bop"); void hm.offsetWidth; hm.classList.add("bop"); const [k] = pick(CHEER, 1)[0]; speak(k); $(".says b").textContent = k; const r = hm.getBoundingClientRect(); fx.burst(r.left + r.width / 2, r.top + r.height * 0.3, { n: 18, chars: "♥ㅋㅎ" }); };
-  if (tab === "learn") buildRibbons();
+  const hm = $("#hmas"); if (hm) hm.onclick = () => { snd.boing(); hm.classList.remove("bop"); void hm.offsetWidth; hm.classList.add("bop"); const [k] = pick(CHEER, 1)[0]; speak(k); $(".says b").textContent = k; const r = hm.getBoundingClientRect(); fx.burst(r.left + r.width / 2, r.top + r.height * 0.3, { n: 18, up: true }); };
+  if (tab === "learn") buildLines();
   reveal();
   const q = $("#q"); if (q) q.oninput = () => { $("#wl").innerHTML = wordList(q.value); document.querySelectorAll("#wl [data-say]").forEach(b => b.onclick = () => { speak(b.dataset.say); wave(b); }); };
   if (tab === "settings") bindSettings();

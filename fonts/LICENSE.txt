@@ -1,4 +1,5 @@
-Bagel Fat One: Copyright 2022 The Bagel Fat Project Authors
+Black Han Sans: Copyright 2015 The Black Han Sans Authors
+Galmuri 11: Copyright (c) 2019-2025 Lee Minseo (quiple@quiple.dev)
 KStudy Sans (sans.woff2) is a cut-down, renamed copy of Pretendard: Copyright (c) 2021, Kil Hyung-jin.
 
 Copyright (c) 2021, Kil Hyung-jin (https://github.com/orioncactus/pretendard),
